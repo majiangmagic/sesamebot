@@ -1,0 +1,34 @@
+# Local build and runtime
+/build*/
+.vs/
+CMakeUserPresets.json
+/data/
+/logs/
+/memes/
+/personas/
+/config/*
+!/config/persona.example.txt
+__pycache__/
+*.pyc
+*.bak*
+*.exe
+*.dll
+*.pdb
+*.obj
+*.lib
+*.log
+*.db
+*.db-*
+*.sqlite*
+*.zip
+
+# Local credentials
+.env
+.env.*
+!.env.example
+*[Cc]ookie*
+*[Cc]redential*
+*.pem
+*.key
+*.p12
+*.pfx

@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SesameBot 控制台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">S</div>
+        <div class="brand-text">
+          <strong>SesameBot</strong>
+          <span>控制台</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-view="status">状态总览</button>
+        <button class="nav-item" data-view="sessions">会话记录</button>
+        <button class="nav-item" data-view="tools">插件与工具</button>
+        <button class="nav-item" data-view="memes">表情库</button>
+        <button class="nav-item" data-view="memory">长期记忆</button>
+        <button class="nav-item" data-view="logs">运行日志</button>
+        <button class="nav-item" data-view="settings">设置</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="conn">
+          <span id="connDot" class="dot"></span>
+          <span id="connText">连接中…</span>
+        </div>
+        <div class="muted" id="uptimeText">—</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <h1 id="viewTitle">状态总览</h1>
+        <div class="topbar-meta">
+          <span id="modelText" class="chip">模型 —</span>
+          <span id="accountText" class="chip">账户 —</span>
+        </div>
+      </header>
+
+      <!-- 状态总览 -->
+      <section class="view" id="view-status">
+        <div class="grid cards">
+          <div class="card stat">
+            <span class="stat-label">协议连接</span>
+            <strong class="stat-value" id="statConnected">—</strong>
+          </div>
+          <div class="card stat">
+            <span class="stat-label">在线连接数</span>
+            <strong class="stat-value" id="statConnections">—</strong>
+          </div>
+          <div class="card stat">
+            <span class="stat-label">工具 / 插件</span>
+            <strong class="stat-value" id="statTools">—</strong>
+          </div>
+          <div class="card stat">
+            <span class="stat-label">活跃会话</span>
+            <strong class="stat-value" id="statSessions">—</strong>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>当前配置</h2>
+          <dl class="kv">
+            <dt>人设角色卡</dt><dd id="kvPersona">—</dd>
+            <dt>对话模型</dt><dd id="kvModel">—</dd>
+            <dt>看图模型</dt><dd id="kvVision">—</dd>
+            <dt>唤醒词</dt><dd id="kvWake">—</dd>
+            <dt>续聊窗口</dt><dd id="kvWindow">—</dd>
+            <dt>API Key</dt><dd id="kvKey">—</dd>
+          </dl>
+        </div>
+
+        <div class="card">
+          <h2>角色卡</h2>
+          <div id="personaList" class="persona-list"></div>
+        </div>      </section>
+
+      <!-- 会话记录 -->
+      <section class="view hidden" id="view-sessions">
+        <div class="split">
+          <div class="card list-panel">
+            <h2>会话</h2>
+            <div id="sessionList" class="list"></div>
+          </div>
+          <div class="card detail-panel">
+            <h2 id="turnsTitle">消息</h2>
+            <div id="turnList" class="messages"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view hidden" id="view-memes">
+        <div class="card">
+          <div class="meme-actions">
+            <input class="meme-search" id="meme-search" type="search"
+                   aria-label="筛选表情" placeholder="搜描述、标签或 ID" />
+            <button class="btn" id="meme-animate" aria-pressed="false" type="button">播放动图</button>
+            <button class="btn" id="meme-reindex" type="button">补齐向量</button>
+            <button class="btn" id="meme-refresh" type="button">刷新</button>
+          </div>
+          <p class="muted" id="meme-status" role="status"></p>
+          <div id="meme-list" class="meme-grid"></div>
+        </div>
+      </section>
+
+      <section class="view hidden" id="view-memory">
+        <div class="card">
+          <p class="muted" id="memory-stats"></p>
+          <form class="meme-actions" id="memory-filters">
+            <select id="memory-kind" class="meme-search" aria-label="记录类型">
+              <option value="events">事件</option>
+              <option value="persons">人物</option>
+              <option value="graph">关系</option>
+              <option value="videos">视频</option>
+              <option value="recall">语义召回</option>
+            </select>
+            <input id="memory-query" class="meme-search" type="search" aria-label="查询记忆" />
+            <input id="memory-group" class="meme-search hidden" type="text"
+                   inputmode="numeric" aria-label="群号" placeholder="群号，可留空" />
+            <button class="btn primary" type="submit">查询</button>
+            <button class="btn" id="memory-reindex" type="button">补齐向量</button>
+          </form>
+          <p class="muted" role="status" id="memory-status"></p>
+          <div class="list" id="memory-list"></div>
+          <div class="meme-actions" id="memory-pages">
+            <button class="btn" id="memory-prev" type="button">上一页</button>
+            <button class="btn" id="memory-next" type="button">下一页</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 插件与工具 -->
+      <section class="view hidden" id="view-tools">
+        <div class="card">
+          <h2>已加载插件</h2>
+          <div id="pluginList" class="chips"></div>
+        </div>
+        <div class="card">
+          <h2>可用工具</h2>
+          <div id="toolList" class="tool-list"></div>
+        </div>
+      </section>
+
+      <!-- 运行日志 -->
+      <section class="view hidden" id="view-logs">
+        <div class="card">
+          <div class="card-head">
+            <h2>运行日志</h2>
+            <div class="actions">
+              <label class="checkbox"><input type="checkbox" id="autoRefresh" checked /> 自动刷新</label>
+              <button class="btn" id="refreshLogs">刷新</button>
+            </div>
+          </div>
+          <pre id="logText" class="log">加载中…</pre>
+        </div>
+      </section>
+
+      <!-- 设置 -->
+      <section class="view hidden" id="view-settings">
+        <div class="card">
+          <div class="card-head">
+            <h2>角色卡</h2>
+            <div class="actions">
+              <button class="btn" id="newPersonaBtn">新建角色卡</button>
+            </div>
+          </div>
+          <p class="muted">左侧选卡，右侧直接编辑正文并保存。改当前启用的卡会立即生效。</p>
+
+          <div class="persona-layout">
+            <div class="persona-side">
+              <div id="personaCardList" class="list"></div>
+            </div>
+
+            <div class="persona-editor">
+              <div class="editor-head">
+                <input id="personaNameInput" class="input" placeholder="角色卡名（不含扩展名）" />
+                <span id="personaMeta" class="muted">—</span>
+              </div>
+              <textarea id="personaContent" class="textarea" spellcheck="false"
+                        placeholder="在这里写人设正文，支持 Markdown"></textarea>
+              <div class="row">
+                <button class="btn primary" id="savePersonaBtn">保存</button>
+                <button class="btn" id="activatePersonaBtn">设为启用</button>
+                <button class="btn danger" id="deletePersonaBtn">删除</button>
+              </div>
+              <div id="personaEditMsg" class="msg"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>手动发送消息</h2>
+          <p class="muted">用于调试，直接走协议端发送，不经过模型。</p>
+          <div class="row">
+            <select id="sendKind" class="input narrow">
+              <option value="group">群聊</option>
+              <option value="private">私聊</option>
+            </select>
+            <input id="sendTarget" class="input narrow" placeholder="群号 / QQ 号" />
+          </div>
+          <div class="row">
+            <input id="sendText" class="input" placeholder="要发送的内容" />
+            <button class="btn primary" id="sendBtn">发送</button>
+          </div>
+          <div id="sendMsg" class="msg"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
