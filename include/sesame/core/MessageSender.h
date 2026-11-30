@@ -31,6 +31,9 @@ namespace sesame
                                   const std::string& segmentsJson) = 0;
     };
 
+    // 从模型生成的公开回复中去掉聊天记录的行首、行尾标记。
+    std::string StripContextMarkers(const std::string& text);
+
     void SendDeferredReplies(IMessageSender& sender, const ToolContext& context);
     bool SendFinalReply(IMessageSender& sender, const ToolContext& context,
                         const std::string& text, std::int64_t replyToMessageId = 0);

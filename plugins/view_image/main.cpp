@@ -3,14 +3,13 @@
 // 流程（严格按设计走，全部在本机完成）：
 //   1. 输入就是图片链接，下载下来
 //   2. 判格式
-//   3. 动图：0.5s 切一帧，拼 3×3，最多 6 张
+//   3. 动图：按播放顺序抽帧，短动图也尽量填满一张 3×3，最多 6 张
 //   4. 静图：先判透明，透明就加白底，不透明直接下一步；再判尺寸是否超阈值，超了缩小，没超放行
 //   5. 交给 llm 看
 //
 // 依赖：公开头文件 + nlohmann/json + 系统 GDI+，不链接宿主库。
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <sstream>
@@ -31,8 +30,8 @@ namespace
 {
     // ── 参数 ────────────────────────────────────────────────────────────
 
-    // 动图抽帧间隔（秒）
-    constexpr double kFrameIntervalSeconds = 0.5;
+    // 动图抽帧间隔（1/100 秒，和 GIF 帧时长同单位）
+    constexpr int kFrameInterval = 50;
 
     // 拼图宫格：3×3，最多 6 张
     constexpr int kGridCols = 3;
@@ -504,40 +503,45 @@ namespace
         return delays;
     }
 
-    // 动图：0.5s 切一帧 → 拼 3×3 → 最多 6 张
+    // 动图：按播放顺序抽帧 → 拼 3×3 → 最多 6 张
     void BuildAnimatedSheets(Gdiplus::Bitmap* source, UINT frameCount, Prepared& out)
     {
         const std::vector<int> delays = ReadFrameDelays(source, frameCount);
 
         // 时间轴：每帧的结束时刻
-        std::vector<int> ends(delays.size(), 0);
-        int total = 0;
+        std::vector<std::int64_t> ends(delays.size(), 0);
+        std::int64_t total = 0;
         for (std::size_t index = 0; index < delays.size(); ++index)
         {
             total += std::max(1, delays[index]);
             ends[index] = total;
         }
 
-        const int interval =
-            std::max(1, static_cast<int>(std::lround(kFrameIntervalSeconds * 100.0)));
         const int limit = kPerSheet * kMaxSheets;
+        const UINT minimum = std::min(frameCount, static_cast<UINT>(kPerSheet));
 
-        // 每 0.5s 取当时那一帧
+        // 每 0.5s 取当时那一帧，同一个源帧只取一次。
         std::vector<UINT> picked;
-        for (int moment = 0; moment < total && static_cast<int>(picked.size()) < limit;
-             moment += interval)
+        for (int sample = 0; sample < limit && sample * kFrameInterval < total; ++sample)
         {
-            UINT index = static_cast<UINT>(
-                std::lower_bound(ends.begin(), ends.end(), moment + 1) - ends.begin());
-            if (index >= frameCount)
+            const int moment = sample * kFrameInterval;
+            const UINT index = static_cast<UINT>(
+                std::upper_bound(ends.begin(), ends.end(), moment) - ends.begin());
+            if (picked.empty() || picked.back() != index)
             {
-                index = frameCount - 1;
+                picked.push_back(index);
             }
-            picked.push_back(index);
         }
-        if (picked.empty())
+
+        // 不足一张时按原始帧序号补足采样，覆盖首尾，避免短动图只剩首帧。
+        if (picked.size() < minimum)
         {
-            picked.push_back(0);
+            picked.clear();
+            for (UINT sample = 0; sample < minimum; ++sample)
+            {
+                const auto index = static_cast<std::uint64_t>(sample) * (frameCount - 1) / (minimum - 1);
+                picked.push_back(static_cast<UINT>(index));
+            }
         }
 
         // 逐帧取图缩到格子尺寸
@@ -603,7 +607,7 @@ namespace
         std::ostringstream report;
         report << "动图：" << frameCount << " 帧，约 " << (static_cast<double>(total) / 100.0)
                << " 秒\n";
-        report << "抽帧：0.5 秒一帧，取 " << thumbs.size() << " 帧 → " << sheets << " 张 3×3 拼图\n";
+        report << "按播放顺序取 " << thumbs.size() << " 帧 → " << sheets << " 张 3×3 拼图\n";
         report << "图已附上，直接看。";
         out.report = report.str();
         out.ok = true;
@@ -741,8 +745,10 @@ namespace
             m_description =
                 "Look at an image by URL. The image is downloaded and prepared locally first, "
                 "then attached so you can see it.\n"
-                "Preparation: animated images are sampled one frame per 0.5s and tiled into 3x3 "
-                "sheets (at most 6 sheets); static images with an alpha channel are flattened "
+                "Preparation: animated images are sampled in playback order and tiled into 3x3 "
+                "sheets (at most 6 sheets). When 0.5s sampling yields fewer than 9 distinct frames, "
+                "up to 9 original frames are sampled across the animation. "
+                "Static images with an alpha channel are flattened "
                 "onto white; images whose long edge exceeds 1568 px are scaled down, everything "
                 "else is passed through untouched.\n"
                 "Use it when someone posts an image link and the answer depends on what is "

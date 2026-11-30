@@ -1,4 +1,5 @@
 #include "sesame/core/AgentLoop.h"
+#include "sesame/core/MessageSender.h"
 
 namespace sesame
 {
@@ -257,7 +258,7 @@ namespace sesame
             if (!response.HasToolCalls())
             {
                 result.succeeded = true;
-                result.finalText = response.content;
+                result.finalText = StripContextMarkers(response.content);
                 if (m_logger)
                 {
                     m_logger->Write(LogLevel::Info, "agent",

@@ -2,11 +2,46 @@
 #include "sesame/tools/ITool.h"
 
 #include <charconv>
+#include <regex>
 
 #include <nlohmann/json.hpp>
 
 namespace sesame
 {
+    std::string StripContextMarkers(const std::string& text)
+    {
+        static const std::regex metadata(R"(^[ \t]*\[元信息\](?:[ \t]|$))");
+        static const std::regex prefix(
+            R"(^(?:[ \t]*\[(?:我|QQ号|[0-9]{5,12}|(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9])\])+[ \t]*)");
+        static const std::regex suffix(R"((?:^|[ \t]+)(?:(?:#|＃)-?[0-9]{1,19}[ \t]*)+$)");
+
+        std::string cleaned;
+        cleaned.reserve(text.size());
+        for (std::size_t start = 0; start < text.size();)
+        {
+            const std::size_t newline = text.find('\n', start);
+            const std::size_t end = newline == std::string::npos ? text.size() : newline;
+            const bool carriageReturn = end > start && text[end - 1] == '\r';
+            const std::string line = text.substr(start, end - start - carriageReturn);
+            if (!std::regex_search(line, metadata))
+            {
+                const std::string body = std::regex_replace(std::regex_replace(line, prefix, ""), suffix, "");
+                if (body == line || body.find_first_not_of(" \t") != std::string::npos)
+                {
+                    cleaned += body;
+                    if (carriageReturn) cleaned += '\r';
+                    if (newline != std::string::npos) cleaned += '\n';
+                }
+            }
+            start = newline == std::string::npos ? text.size() : newline + 1;
+        }
+        if (cleaned.find_first_not_of(" \t\r\n") == std::string::npos)
+        {
+            cleaned.clear();
+        }
+        return cleaned;
+    }
+
     bool SendFinalReply(IMessageSender& sender, const ToolContext& context,
                         const std::string& text, std::int64_t replyToMessageId)
     {

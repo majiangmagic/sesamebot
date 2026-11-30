@@ -59,7 +59,7 @@ namespace sesame
             return ToolResult::Failure("missing required string field: text");
         }
 
-        const std::string text = arguments["text"].get<std::string>();
+        const std::string text = StripContextMarkers(arguments["text"].get_ref<const std::string&>());
         if (text.empty())
         {
             return ToolResult::Failure("text must not be empty");
@@ -196,7 +196,7 @@ namespace sesame
             const nlohmann::json arguments =
                 nlohmann::json::parse(argumentsJson.empty() ? "{}" : argumentsJson);
             qq = arguments.value("qq", std::string());
-            text = arguments.value("text", std::string());
+            text = StripContextMarkers(arguments.value("text", std::string()));
         }
         catch (...)
         {
@@ -317,7 +317,7 @@ namespace sesame
                     messageId = std::stoll(idIterator->get<std::string>());
                 }
             }
-            text = arguments.value("text", std::string());
+            text = StripContextMarkers(arguments.value("text", std::string()));
         }
         catch (...)
         {
