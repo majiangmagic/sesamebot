@@ -61,8 +61,9 @@ namespace sesame
 
     DeepSeekClient::DeepSeekClient(RuntimeConfig config,
                                    std::string apiKey,
-                                   std::shared_ptr<ILogger> logger)
-        : m_config(std::move(config)), m_apiKey(std::move(apiKey)), m_logger(std::move(logger))
+                                   std::shared_ptr<ILogger> logger, bool allowRedirects)
+        : m_config(std::move(config)), m_apiKey(std::move(apiKey)),
+          m_allowRedirects(allowRedirects), m_logger(std::move(logger))
     {
     }
 
@@ -437,11 +438,19 @@ namespace sesame
             return false;
         }
 
-        const std::string headerText =
-            "Content-Type: application/json\r\n"
-            "Accept: application/json\r\n"
-            "Authorization: Bearer " +
-            m_apiKey + "\r\n";
+        if (!m_allowRedirects)
+        {
+            DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)))
+            {
+                CloseIfValid(request);
+                CloseIfValid(connection);
+                CloseIfValid(session);
+                return false;
+            }
+        }
+        std::string headerText = "Content-Type: application/json\r\nAccept: application/json\r\n";
+        if (!m_apiKey.empty()) headerText += "Authorization: Bearer " + m_apiKey + "\r\n";
         const std::wstring wideHeaders = ToWide(headerText);
 
         const BOOL sent = WinHttpSendRequest(request,
@@ -516,7 +525,7 @@ namespace sesame
     {
         ChatResponse response;
 
-        if (m_apiKey.empty())
+        if (m_apiKey.empty() && !m_config.llmApiKeyEnv.empty())
         {
             response.failureReason =
                 "api key is empty, set environment variable " + m_config.llmApiKeyEnv;

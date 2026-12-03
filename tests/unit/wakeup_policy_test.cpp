@@ -94,13 +94,12 @@ int main()
         Check(decision.shouldWake && decision.reason == "private-message", "private message wakes");
     }
 
-    // 分支 3：群里 @ 机器人唤醒，并要求引用回复
+    // 分支 3：群里 @ 机器人唤醒
     {
         sesame::InboundEvent event = MakeGroupEvent(10001, " hello");
         event.SetSelfMentioned(true);
         const sesame::WakeupDecision decision = policy.Evaluate(event, session);
-        Check(decision.shouldWake && decision.reason == "mention" && decision.preferReply,
-              "mention wakes with reply preference");
+        Check(decision.shouldWake && decision.reason == "mention", "mention wakes");
     }
 
     // 分支 4：回复机器人消息唤醒
@@ -109,7 +108,7 @@ int main()
         sesame::InboundEvent event = MakeGroupEvent(10001, "answer to bot");
         event.SetReplyToMessageId(777);
         const sesame::WakeupDecision decision = policy.Evaluate(event, session);
-        Check(decision.shouldWake && decision.reason == "reply-to-bot" && decision.preferReply,
+        Check(decision.shouldWake && decision.reason == "reply-to-bot",
               "reply to bot message wakes");
     }
 

@@ -15,6 +15,7 @@
 
 namespace sesame
 {
+    class ModelProviders;
     // WebUI 的后端接口：只暴露只读状态与少量安全操作，不提供任意命令执行
     class WebUiApi
     {
@@ -27,7 +28,7 @@ namespace sesame
                  IOneBotTransport& transport,
                  PersonaProvider& persona,
                  IMessageSender& sender,
-                 std::shared_ptr<ILogger> logger);
+                 std::shared_ptr<ILogger> logger, ModelProviders& models);
 
         // 把全部路由注册到 HTTP 服务上
         void RegisterRoutes(HttpServer& server);
@@ -35,6 +36,7 @@ namespace sesame
     private:
         // 运行状态总览
         HttpReply HandleStatus(const HttpRequest& request);
+        HttpReply HandleModels(const HttpRequest& request);
 
         // 插件列表
         HttpReply HandlePlugins(const HttpRequest& request);
@@ -98,6 +100,7 @@ namespace sesame
 
         // 日志器
         std::shared_ptr<ILogger> m_logger;
+        ModelProviders& m_models;
 
         // 进程启动时间点，用于计算运行时长
         std::chrono::steady_clock::time_point m_startedAt;

@@ -1,4 +1,4 @@
-#include "Store.h"
+#include "DatabaseStore.h"
 
 #include <atomic>
 #include <chrono>
@@ -175,7 +175,6 @@ namespace
                 config = ReadJson("config/legacy/astrbot_plugin_sesame_memory_config.json");
             const auto provider = Value(config, "provider", Json::object());
             const auto capture = Value(config, "capture", Json::object());
-            const auto segmentation = Value(config, "segmentation", Json::object());
             const auto identity = Value(config, "identity", Json::object());
             const auto scope = Value(config, "scope", Json::object());
             const auto storage = Value(config, "storage", Json::object());
@@ -185,19 +184,9 @@ namespace
             relationModel = Trim(Text(provider, "relation_model"));
             keywords = Split(Lower(Text(capture, "trigger_keywords")));
             whitelist = Split(Text(scope, "group_whitelist"));
-            window = std::chrono::seconds(std::max(30, Value(capture, "window_seconds", 300)));
-            judgeMin = std::max(1, Value(segmentation, "judge_min", 10));
-            judgeStep = std::max(1, Value(segmentation, "judge_step", 5));
-            batchMax = std::max(1, Value(segmentation, "window_max", 30));
-            personEvery = std::max(1, Value(provider, "person_every", 5));
-            relationEvery = std::max(1, Value(provider, "relation_every", 5));
             personMax = std::max(60, Value(storage, "profile_max_chars", 600));
-            maxHot = std::max(0, Value(storage, "max_hot", 5000));
             backupKeep = std::max(1, Value(storage, "backup_keep", 7));
             decay = std::clamp(Value(eviction, "decay_rate", 0.06), 0.0, 0.99);
-            threshold = std::max(0.0, Value(eviction, "evict_threshold", 0.1));
-            protection = std::clamp(Value(eviction, "protect_threshold", 0.9), 0.0, 1.0);
-            forget = Value(eviction, "enabled", true);
             reconcile = std::chrono::seconds(std::max(60, Value(storage, "reconcile_interval", 300)));
             embeddingUrl = Value(provider, "embedding_url", std::string("http://127.0.0.1:11434/api/embeddings"));
             embeddingModel = Value(provider, "embedding_model", std::string("bge-m3"));
@@ -205,10 +194,13 @@ namespace
 
         std::string botQq, botName, embeddingUrl, embeddingModel, relationModel;
         std::set<std::string> keywords, whitelist;
-        std::chrono::seconds window{}, reconcile{};
-        int judgeMin, judgeStep, batchMax, personEvery, relationEvery, personMax, maxHot, backupKeep;
-        double decay, threshold, protection;
-        bool forget;
+        static constexpr auto window = std::chrono::minutes(5);
+        static constexpr int judgeMin = 10, judgeStep = 5, batchMax = 30;
+        static constexpr int personEvery = 5, relationEvery = 5;
+        static constexpr double threshold = 0.1, protection = 0.9;
+        std::chrono::seconds reconcile{};
+        int personMax, backupKeep;
+        double decay;
     };
 
     const char* JUDGE_PROMPT =
@@ -225,7 +217,7 @@ namespace
         "只输出 JSON 对象，字段 summary 和 0 到 1 的 importance。";
 
     const char* PERSON_PROMPT =
-        "从真实群聊维护参与者的长期人物印象，合并已有资料，保留有依据的身份和持久特点。\n"
+        "根据已保存的群聊事件摘要更新人物卡，只更新参与者列表里的 QQ，按 QQ 对应证据，合并已有资料。\n"
         "不要凭闲聊、互损或称呼猜身份。根据明确偏好或自称更新称呼，机器人的名字只可写 self_name。\n"
         "只输出 QQ 为键的 JSON 对象，各值为 {\"name\":\"...\",\"profile\":\"...\"}，"
         "只有新证据支持的字段和人物才需要输出，不认识的名字可留空。";
@@ -248,20 +240,6 @@ namespace
         return Value(row, "embedding", std::vector<float>{});
     }
 
-    double Similarity(const std::vector<float>& query, const std::vector<float>& vector)
-    {
-        if (query.size() != vector.size()) return 0.0;
-        double dot = 0, normA = 0, normB = 0;
-        for (std::size_t i = 0; i < query.size(); ++i)
-        {
-            const double a = query[i], b = vector[i];
-            dot += a * b;
-            normA += a * a;
-            normB += b * b;
-        }
-        return normA > 0 && normB > 0 ? dot / std::sqrt(normA * normB) : 0.0;
-    }
-
     std::string SearchText(const Json& row)
     {
         if (Text(row, "type") == "video") return Trim(Text(row, "title") + " " + Text(row, "summary"));
@@ -272,7 +250,7 @@ namespace
     {
     public:
         explicit Memory(sesame::IBotContext& context)
-            : m_context(context), m_store("data/memory")
+            : m_context(context), m_store(context, "data/memory")
         {
         }
 
@@ -283,7 +261,9 @@ namespace
                 m_stopping = true;
             }
             m_wake.notify_all();
+            m_personWake.notify_one();
             if (m_thread.joinable()) m_thread.join();
+            if (m_personThread.joinable()) m_personThread.join();
             if (m_videoRewriteThread.joinable()) m_videoRewriteThread.join();
         }
 
@@ -292,6 +272,7 @@ namespace
             const auto loaded = m_store.Snapshot();
             Log(sesame::LogLevel::Info, "loaded records=" + std::to_string(loaded.size()));
             m_thread = std::thread([this] { Worker(); });
+            m_personThread = std::thread([this] { PersonWorker(); });
             const auto marker = m_store.Root() / "rewrite_videos.once";
             if (fs::exists(marker))
                 m_videoRewriteThread = std::thread([this, marker] { RewriteVideosOnce(marker); });
@@ -305,6 +286,7 @@ namespace
             if (!m_settings.whitelist.empty() && !m_settings.whitelist.count(group)) return;
 
             const bool bot = !reply.empty();
+            if (event.GetSelfNumber() > 0) m_selfQq = event.GetSelfNumber();
             const auto self = BotQq(event.GetSelfNumber());
             const auto sender = bot ? self : std::to_string(event.GetSenderNumber());
             if (!bot && sender == self) return;
@@ -319,8 +301,6 @@ namespace
             {
                 const auto lower = Lower(text);
                 trigger = event.IsSelfMentioned() || continuation ||
-                          lower.find("@all") != std::string::npos ||
-                          lower.find("@全体") != std::string::npos ||
                           (!m_settings.botName.empty() &&
                            lower.find(Lower(m_settings.botName)) != std::string::npos);
                 for (const auto& word : m_settings.keywords) trigger = trigger || lower.find(word) != std::string::npos;
@@ -331,7 +311,7 @@ namespace
                 if (m_stopping) return;
                 auto& state = m_groups[group];
                 if (trigger) state.expires = now + m_settings.window;
-                if (!bot && now >= state.expires) return;
+                if (now >= state.expires) return;
                 const auto stamp = !bot && event.GetTimestamp() > 0
                     ? event.GetTimestamp() : static_cast<std::int64_t>(std::time(nullptr));
                 if (!m_store.Capture({{"type", "pending"}, {"group", group}, {"message", message},
@@ -345,7 +325,8 @@ namespace
         std::string BotQq(std::int64_t fallback = 0) const
         {
             if (!m_settings.botQq.empty()) return m_settings.botQq;
-            return fallback > 0 ? std::to_string(fallback) : "";
+            const auto number = fallback > 0 ? fallback : m_selfQq.load();
+            return number > 0 ? std::to_string(number) : "";
         }
 
         std::vector<float> Embed(const std::string& input) const
@@ -362,39 +343,17 @@ namespace
                     const std::string& group = "") const
         {
             if (query.empty()) return {};
-            auto rows = m_store.OfType(type);
-            if (type == "event") RestrictHot(rows);
             const auto vector = Embed(query);
-            Rows hits;
-            if (!vector.empty())
-            {
-                for (auto& row : rows)
-                {
-                    const auto indexed = Vector(row);
-                    if (indexed.empty() || indexed.size() != vector.size()) continue;
-                    row["score"] = Similarity(vector, indexed);
-                    hits.push_back(row);
-                }
-                std::stable_sort(hits.begin(), hits.end(), [](const auto& left, const auto& right) {
-                    return Value(left, "score", 0.0) > Value(right, "score", 0.0);
-                });
-                const auto take = group.empty() ? limit : 3 * limit;
-                if (hits.size() > take) hits.resize(take);
-            }
+            auto hits = m_store.Search(type, vector, limit, group);
             if (type == "video" && hits.empty())
             {
                 const auto needle = Lower(query);
-                for (auto& row : rows)
+                for (auto& row : Videos())
                     if (Lower(SearchText(row)).find(needle) != std::string::npos) hits.push_back(row);
                 std::stable_sort(hits.begin(), hits.end(), [](const auto& left, const auto& right) {
                     return Value(left, "watched_at", 0.0) > Value(right, "watched_at", 0.0);
                 });
             }
-            hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const auto& row) {
-                if (group.empty()) return false;
-                const auto recorded = Text(row, "group");
-                return recorded.empty() ? Text(row, "text").find(group) == std::string::npos : recorded != group;
-            }), hits.end());
             if (hits.size() > limit) hits.resize(limit);
             return hits;
         }
@@ -417,6 +376,7 @@ namespace
         long long Watch(const std::string& link, const std::string& title, const std::string& summary)
         {
             const auto vector = Embed(Trim(title + " " + summary));
+            if (vector.empty()) return 0;
             const auto now = std::time(nullptr);
             long long id = 0;
             const bool saved = m_store.Commit([&](Rows& rows, long long& next) {
@@ -437,7 +397,6 @@ namespace
                                 {"embedding", vector}});
                 return true;
             });
-            if (saved && vector.empty()) RequestReindex();
             return saved ? id : 0;
         }
 
@@ -517,15 +476,17 @@ namespace
         {
             std::lock_guard<std::mutex> indexing(m_indexMutex);
             auto events = m_store.OfType("event");
-            RestrictHot(events);
             const auto videos = Videos();
             events.insert(events.end(), videos.begin(), videos.end());
+            const auto indexedEvents = m_store.Indexed("event");
+            const auto indexedVideos = m_store.Indexed("video");
 
             std::size_t written = 0;
             for (const auto& row : events)
             {
                 if (m_stopping) break;
-                if (!Vector(row).empty() || SearchText(row).empty()) continue;
+                const auto& indexed = Text(row, "type") == "event" ? indexedEvents : indexedVideos;
+                if (indexed.count(Value(row, "id", std::int64_t{0})) || SearchText(row).empty()) continue;
                 const auto vector = Embed(SearchText(row));
                 if (vector.empty()) break;
 
@@ -534,7 +495,7 @@ namespace
                     {
                         if (Text(current, "type") == Text(row, "type") &&
                             Value(current, "id", 0LL) == Value(row, "id", 0LL) &&
-                            SearchText(current) == SearchText(row) && Vector(current).empty())
+                            SearchText(current) == SearchText(row))
                         {
                             current["embedding"] = vector;
                             return true;
@@ -548,6 +509,7 @@ namespace
 
         Json RebuildPerson(const std::string& qq)
         {
+            std::lock_guard<std::mutex> lock(m_personUpdateMutex);
             const auto people = People(qq);
             if (people.empty() || Text(people.front(), "qq") != qq)
                 return {{"error", "没有这个人物"}};
@@ -595,6 +557,8 @@ namespace
 
         Rows Snapshot() const { return m_store.Snapshot(); }
 
+        std::size_t IndexedCount(const std::string& type) const { return m_store.Indexed(type).size(); }
+
         bool Delete(const std::string& type, const std::string& key)
         {
             return m_store.Commit([&](Rows& rows, long long&) {
@@ -606,6 +570,8 @@ namespace
                         if (rowType == "person") return Text(row, "qq") == key;
                         return rowType == "relation" && (Text(row, "a") == key || Text(row, "b") == key);
                     }
+                    if (type == "event" && rowType == "person_pending")
+                        return std::to_string(Value(row, "event_id", 0LL)) == key;
                     return rowType == type && std::to_string(Value(row, "id", 0LL)) == key;
                 }), rows.end());
                 return rows.size() != count;
@@ -624,25 +590,6 @@ namespace
         void Log(sesame::LogLevel level, const std::string& text) const
         {
             if (auto* logger = m_context.GetLogger()) logger->Write(level, "memory", text);
-        }
-
-        void RestrictHot(Rows& events) const
-        {
-            if (m_settings.maxHot == 0 || events.size() <= static_cast<std::size_t>(m_settings.maxHot))
-                return;
-            std::stable_sort(events.begin(), events.end(), [](const auto& a, const auto& b) {
-                return Value(a, "id", 0LL) > Value(b, "id", 0LL);
-            });
-            events.resize(static_cast<std::size_t>(m_settings.maxHot));
-        }
-
-        void RequestReindex()
-        {
-            {
-                std::lock_guard<std::mutex> lock(m_workMutex);
-                m_indexRequested = true;
-            }
-            m_wake.notify_all();
         }
 
         void RewriteVideosOnce(const fs::path& marker)
@@ -682,6 +629,11 @@ namespace
                         if (after == before) continue;
                         const auto vector = Embed(Trim(title + " " + after));
                         if (m_stopping) return;
+                        if (vector.empty())
+                        {
+                            failed = true;
+                            continue;
+                        }
                         bool matched = false;
                         const bool saved = m_store.Commit([&](Rows& rows, long long&) {
                             const auto current = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
@@ -695,7 +647,6 @@ namespace
                             return true;
                         });
                         if (matched && !saved) failed = true;
-                        if (saved && vector.empty()) RequestReindex();
                     }
                     if (!failed)
                     {
@@ -714,7 +665,7 @@ namespace
 
         void Worker()
         {
-            auto sweepAt = Clock::now() + std::chrono::seconds(20);
+            auto sweepAt = Clock::now();
             auto indexAt = Clock::now();
             while (!m_stopping)
             {
@@ -724,16 +675,15 @@ namespace
                 {
                     std::unique_lock<std::mutex> lock(m_workMutex);
                     m_wake.wait_until(lock, std::min(sweepAt, indexAt), [&] {
-                        return m_stopping || !m_ready.empty() || m_indexRequested;
+                        return m_stopping || !m_ready.empty();
                     });
                     if (m_stopping) return;
                     groups.swap(m_ready);
                     const auto now = Clock::now();
                     sweep = now >= sweepAt;
                     if (sweep) sweepAt = now + std::chrono::seconds(20);
-                    reindex = now >= indexAt || m_indexRequested;
+                    reindex = now >= indexAt;
                     if (reindex) indexAt = now + m_settings.reconcile;
-                    m_indexRequested = false;
                 }
 
                 try
@@ -750,6 +700,7 @@ namespace
                         if (m_stopping) return;
                         Process(group, sweep);
                     }
+                    if (sweep && !m_stopping) RebuildDueRelations();
                     if (reindex && !m_stopping) Reindex();
                 }
                 catch (const std::exception& error)
@@ -770,15 +721,15 @@ namespace
                 [](const auto& row) { return !Value(row, "bot", false); }));
             if (!human) return;
             const auto pendingSize = rows.size();
-            bool expired = false;
             bool judge = false;
+            long long checkpoint = 0;
             {
                 std::lock_guard<std::mutex> lock(m_workMutex);
                 auto& state = m_groups[group];
                 const auto now = Clock::now();
-                expired = sweep && human >= 2 && now >= state.expires;
+                const bool expired = sweep && human >= 2 && now >= state.expires;
                 if (now < state.retry) return;
-                if (!expired && human < m_settings.batchMax)
+                if (!expired || human >= Settings::batchMax)
                 {
                     int seen = 0;
                     for (std::size_t i = 0; i < rows.size(); ++i)
@@ -786,72 +737,82 @@ namespace
                         if (Value(rows[i], "bot", false)) continue;
                         ++seen;
                         const auto id = Value(rows[i], "id", 0LL);
-                        if (id <= state.lastJudgeRow || seen < m_settings.judgeMin ||
-                            (seen - m_settings.judgeMin) % m_settings.judgeStep != 0)
-                            continue;
-                        state.lastJudgeRow = id;
-                        // Include any bot reply already captured before the next human turn.
+                        const bool atLimit = seen == Settings::batchMax;
+                        const bool atCheckpoint = id > state.lastJudgeRow && seen >= Settings::judgeMin &&
+                            (seen - Settings::judgeMin) % Settings::judgeStep == 0;
+                        if (!atLimit && !atCheckpoint) continue;
+                        checkpoint = id;
+                        judge = !atLimit;
                         while (i + 1 < rows.size() && Value(rows[i + 1], "bot", false)) ++i;
                         rows.resize(i + 1);
-                        if (human >= seen + m_settings.judgeStep) m_ready.insert(group);
-                        judge = true;
                         break;
                     }
-                    if (!judge) return;
+                    if (!checkpoint) return;
                 }
             }
-            if (rows.size() > static_cast<std::size_t>(m_settings.batchMax))
-                rows.resize(static_cast<std::size_t>(m_settings.batchMax));
             const auto end = Value(rows.back(), "id", 0LL);
-            const auto people = People("");
             std::string dialogue = "群号：" + group + "\n对话：\n";
             std::set<std::string> participants;
-            Json existing = Json::object();
             for (const auto& row : rows)
             {
                 const auto qq = Text(row, "qq");
                 const auto line = Text(row, "text");
-                dialogue += "[" + Named(people, qq) + "] " + line + "\n";
+                dialogue += "[" + qq + "] " + line + "\n";
                 if (IsQq(qq)) participants.insert(qq);
             }
-            for (const auto& person : people)
-            {
-                const auto qq = Text(person, "qq");
-                if (participants.count(qq))
-                    existing[qq] = {{"name", Text(person, "name")}, {"profile", Text(person, "profile")}};
-            }
 
+            bool readyToSummarize = !judge;
             if (judge)
             {
                 const auto answer = Lower(Trim(m_context.Chat(JUDGE_PROMPT, dialogue)));
-                if (!answer.empty() && answer.substr(0, 20).find("yes") == std::string::npos) return;
+                if (answer.rfind("no", 0) == 0)
+                {
+                    std::lock_guard<std::mutex> lock(m_workMutex);
+                    m_groups[group].lastJudgeRow = checkpoint;
+                    if (pendingSize > rows.size()) m_ready.insert(group);
+                    return;
+                }
+                readyToSummarize = answer.rfind("yes", 0) == 0;
             }
-            Json changes = Json::object();
-            if (++m_personCount >= m_settings.personEvery)
-            {
-                m_personCount = 0;
-                const auto raw = m_context.Chat(PERSON_PROMPT,
-                    dialogue + "\n机器人 QQ：" + BotQq() + "\n已有资料：" + existing.dump());
-                changes = CleanPeople(ModelJson(raw), participants);
-            }
-
-            const auto model = ModelJson(m_context.Chat(SUMMARY_PROMPT, dialogue));
-            const auto summary = Trim(Text(model, "summary"));
+            const auto model = readyToSummarize
+                ? ModelJson(m_context.Chat(SUMMARY_PROMPT, dialogue)) : Json();
+            auto summary = Trim(Text(model, "summary"));
             const auto importance = std::clamp(Value(model, "importance", 0.5), 0.0, 1.0);
             bool saved = false;
-            if (!summary.empty() && summary.find(group) != std::string::npos)
+            if (!summary.empty())
             {
+                if (!ContainsNumber(summary, group)) summary = "群号 " + group + "：" + summary;
+                std::string missing;
+                for (const auto& qq : participants)
+                {
+                    if (ContainsNumber(summary, qq)) continue;
+                    if (!missing.empty()) missing += "、";
+                    missing += qq;
+                }
+                if (!missing.empty()) summary += "（参与者：" + missing + "）";
                 const auto vector = Embed(summary);
                 if (m_stopping) return;
-                saved = m_store.Commit([&](Rows& current, long long& next) {
-                    current.push_back({{"type", "event"}, {"id", next++}, {"group", group},
-                        {"text", summary}, {"importance", importance}, {"created_at", std::time(nullptr)},
+                if (!vector.empty()) saved = m_store.Commit([&](Rows& current, long long& next) {
+                    const auto now = std::time(nullptr);
+                    const auto eventId = next++;
+                    current.push_back({{"type", "event"}, {"id", eventId}, {"group", group},
+                        {"text", summary}, {"importance", importance}, {"created_at", now},
                         {"embedding", vector}});
-                    ApplyPeople(current, changes);
+                    // Persist the handoff with the event so a restart can resume it.
+                    current.push_back({{"type", "person_pending"}, {"event_id", eventId},
+                        {"group", group}, {"text", summary}, {"participants", participants}});
                     current.erase(std::remove_if(current.begin(), current.end(), [&](const auto& row) {
                         return Text(row, "type") == "pending" && Text(row, "group") == group &&
                             Value(row, "id", 0LL) <= end;
                     }), current.end());
+                    const auto progress = std::find_if(current.begin(), current.end(), [&](const auto& row) {
+                        return Text(row, "type") == "relation_progress" && Text(row, "group") == group;
+                    });
+                    if (progress == current.end())
+                        current.push_back({{"type", "relation_progress"}, {"group", group}, {"pending", 1}});
+                    else
+                        (*progress)["pending"] = Value(*progress, "pending", 0) + 1;
+                    ApplyDailyMaintenance(current, now);
                     return true;
                 });
             }
@@ -862,6 +823,8 @@ namespace
                 {
                     state.retry = {};
                     state.failures = 0;
+                    m_personReady = true;
+                    state.lastJudgeRow = 0;
                     if (pendingSize > rows.size()) m_ready.insert(group);
                 }
                 else
@@ -876,14 +839,109 @@ namespace
                 Log(sesame::LogLevel::Warn, "摘要生成或写入失败，保留群 " + group + " 的待总结消息");
                 return;
             }
+            m_personWake.notify_one();
             Log(sesame::LogLevel::Info, "事件入库 群=" + group + " 消息=" + std::to_string(rows.size()));
-            if (++m_relationCount >= m_settings.relationEvery)
+            RebuildDueRelations();
+            BackupDaily();
+        }
+
+        void PersonWorker()
+        {
+            const auto limit = static_cast<std::size_t>(m_settings.personEvery);
+            std::map<std::string, Clock::time_point> retryByGroup;
+            auto nextWake = Clock::time_point::max();
+            while (!m_stopping)
             {
-                m_relationCount = 0;
-                m_personCount = 0;
-                RebuildRelations();
+                {
+                    std::unique_lock<std::mutex> lock(m_workMutex);
+                    const auto ready = [&] { return m_stopping || m_personReady; };
+                    if (nextWake == Clock::time_point::max()) m_personWake.wait(lock, ready);
+                    else m_personWake.wait_until(lock, nextWake, ready);
+                    if (m_stopping) return;
+                    m_personReady = false;
+                }
+
+                nextWake = Clock::time_point::max();
+                std::map<std::string, Rows> batches;
+                for (auto& row : m_store.OfType("person_pending"))
+                {
+                    if (m_stopping) return;
+                    const auto group = Text(row, "group");
+                    if (group.empty()) continue;
+                    auto& batch = batches[group];
+                    if (batch.size() == limit) continue;
+                    batch.push_back(std::move(row));
+                    if (batch.size() < limit) continue;
+
+                    const auto retry = retryByGroup.find(group);
+                    if (retry != retryByGroup.end() && retry->second > Clock::now())
+                    {
+                        nextWake = std::min(nextWake, retry->second);
+                        continue;
+                    }
+                    try
+                    {
+                        if (UpdatePeople(group, batch))
+                        {
+                            retryByGroup.erase(group);
+                            batch.clear();
+                            continue;
+                        }
+                        if (!m_stopping)
+                            Log(sesame::LogLevel::Warn, "人物卡更新未完成，保留待处理事件摘要 群=" + group);
+                    }
+                    catch (const std::exception& error)
+                    {
+                        Log(sesame::LogLevel::Warn, "人物卡更新失败：" + std::string(error.what()));
+                    }
+                    const auto retryAt = Clock::now() + std::chrono::seconds(30);
+                    retryByGroup[group] = retryAt;
+                    nextWake = std::min(nextWake, retryAt);
+                }
             }
-            Housekeeping();
+        }
+
+        bool UpdatePeople(const std::string& group, const Rows& batch)
+        {
+            std::lock_guard<std::mutex> lock(m_personUpdateMutex);
+            if (m_stopping) return false;
+            std::set<std::string> participants;
+            auto summaries = Json::array();
+            for (const auto& row : batch)
+            {
+                const auto speakers = Value(row, "participants", std::vector<std::string>{});
+                participants.insert(speakers.begin(), speakers.end());
+                summaries.push_back(Text(row, "text"));
+            }
+            auto existing = Json::object();
+            for (const auto& person : People(""))
+            {
+                const auto qq = Text(person, "qq");
+                if (participants.count(qq))
+                    existing[qq] = {{"name", Text(person, "name")}, {"profile", Text(person, "profile")}};
+            }
+            const auto answer = ModelJson(m_context.Chat(PERSON_PROMPT, Json({
+                {"群号", group}, {"机器人 QQ", BotQq()}, {"参与者", participants}, {"已有资料", existing},
+                {"事件摘要", summaries}}).dump()));
+            if (!answer.is_object() || m_stopping) return false;
+
+            const auto changes = CleanPeople(answer, participants);
+            const auto through = Value(batch.back(), "event_id", 0LL);
+            const bool saved = m_store.Commit([&](Rows& rows, long long&) {
+                const auto before = rows.size();
+                rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const auto& row) {
+                    return Text(row, "type") == "person_pending" &&
+                        Text(row, "group") == group &&
+                        Value(row, "event_id", 0LL) <= through;
+                }), rows.end());
+                if (before - rows.size() != batch.size()) return false;
+                ApplyPeople(rows, changes);
+                return true;
+            });
+            if (saved)
+                Log(sesame::LogLevel::Info, "人物卡处理完成 群=" + group + " 事件=" + std::to_string(batch.size()) +
+                    " 更新=" + std::to_string(changes.size()));
+            return saved;
         }
 
         Json CleanPeople(const Json& answer, const std::set<std::string>& allowed) const
@@ -917,10 +975,31 @@ namespace
             }
         }
 
-        void RebuildRelations()
+        void RebuildDueRelations()
+        {
+            for (const auto& progress : m_store.OfType("relation_progress"))
+            {
+                if (m_stopping) return;
+                if (Value(progress, "pending", 0) >= Settings::relationEvery)
+                    RebuildRelations(Text(progress, "group"));
+            }
+        }
+
+        static bool ConsumeRelationBatch(Rows& rows, const std::string& group)
+        {
+            auto progress = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+                return Text(row, "type") == "relation_progress" && Text(row, "group") == group;
+            });
+            if (progress == rows.end()) return false;
+            const int pending = Value(*progress, "pending", 0);
+            if (pending < Settings::relationEvery) return false;
+            (*progress)["pending"] = pending - Settings::relationEvery;
+            return true;
+        }
+
+        void RebuildRelations(const std::string& group)
         {
             const auto people = People("");
-            if (people.empty()) return;
             auto existing = m_store.OfType("relation");
             auto events = m_store.OfType("event");
             std::set<std::string> known;
@@ -936,34 +1015,30 @@ namespace
             for (auto edge : existing)
             {
                 edge.erase("type");
+                edge.erase("last_changed_on");
                 edges.push_back(std::move(edge));
             }
 
-            auto evidence = Json::array();
-            std::set<std::string> seen;
+            auto evidenceByPerson = Json::object();
             for (const auto& person : people)
             {
                 if (m_stopping) return;
                 const auto found = Search(Text(person, "qq") + " " + Text(person, "name") + " " +
                     Cut(Text(person, "profile"), 120) + " 管理 主人 授权 配置 亲近 冲突 敌意", "event", 4);
-                if (found.empty()) break;
+                auto& evidence = evidenceByPerson[Text(person, "qq")];
+                evidence = Json::array();
                 for (const auto& hit : found)
-                {
-                    const auto text = Text(hit, "text");
-                    if (!text.empty() && seen.insert(text).second) evidence.push_back(text);
-                }
+                    if (const auto text = Text(hit, "text"); !text.empty()) evidence.push_back(text);
             }
             if (events.size() > 220) events.erase(events.begin(), events.end() - 220);
+            auto recent = Json::array();
             for (const auto& event : events)
-            {
-                const auto text = Text(event, "text");
-                if (!text.empty() && seen.insert(text).second) evidence.push_back(text);
-            }
-            if (evidence.size() > 300) evidence.erase(evidence.begin(), evidence.end() - 300);
+                if (const auto text = Text(event, "text"); !text.empty()) recent.push_back(text);
 
             const auto answer = ModelJson(m_context.Chat(RELATION_PROMPT,
                 Json({{"bot_qq", BotQq()}, {"bot_name", m_settings.botName}, {"persons", profiles},
-                      {"edges", edges}, {"events", evidence}}).dump(), m_settings.relationModel));
+                      {"edges", edges}, {"related_events_by_qq", evidenceByPerson},
+                      {"recent_events", recent}}).dump(), m_settings.relationModel));
             if (!answer.is_array() && (!answer.is_object() || !answer.contains("edges"))) return;
             const auto proposals = answer.is_array() ? answer : answer["edges"];
             if (!proposals.is_array()) return;
@@ -976,18 +1051,20 @@ namespace
                     (kind != "close" && kind != "admin" && kind != "hate") ||
                     Trim(Text(edge, "why")).empty())
                     continue;
-                const auto weight = std::clamp(Weight(edge), 1.0, 10.0);
-                if (weight < 2) continue;
+                const auto proposedWeight = Weight(edge);
+                if (!std::isfinite(proposedWeight) || proposedWeight < 1 || proposedWeight > 10) continue;
+                const auto weight = proposedWeight;
                 const auto key = Key(edge);
                 if (!suggested.count(key) || weight > Weight(suggested.at(key)))
                     suggested[key] = {{"type", "relation"}, {"a", a}, {"b", b},
                                       {"kind", kind}, {"weight", weight}};
             }
 
-            const auto today = Stamp(static_cast<double>(std::time(nullptr)), "%Y-%m-%d");
-            const bool decay = m_lastRelationDecay != today;
             if (m_stopping) return;
             if (!m_store.Commit([&](Rows& rows, long long&) {
+                if (!ConsumeRelationBatch(rows, group)) return false;
+                const auto today = Stamp(static_cast<double>(std::time(nullptr)), "%Y-%m-%d");
+                for (auto& [key, edge] : suggested) edge["last_changed_on"] = today;
                 std::map<EdgeKey, Json> old;
                 std::set<std::string> currentPeople;
                 for (const auto& row : rows)
@@ -1002,18 +1079,16 @@ namespace
                     auto at = suggested.find(key);
                     if (at == suggested.end())
                     {
-                        const auto weight = std::round((Weight(edge) - (decay ? 0.1 : 0.0)) * 100) / 100;
-                        if (weight >= 1)
-                        {
-                            suggested[key] = edge;
-                            suggested[key]["weight"] = weight;
-                        }
+                        suggested[key] = edge;
                     }
                     else
                     {
                         const auto prior = Weight(edge);
-                        const auto weight = prior + std::clamp(Weight(at->second) - prior, -0.1, 0.1);
-                        at->second["weight"] = std::round(weight * 100) / 100;
+                        const auto weight = std::max(prior - 0.1, Weight(at->second));
+                        const auto rounded = std::round(weight * 100) / 100;
+                        at->second["weight"] = rounded;
+                        if (rounded == prior)
+                            at->second["last_changed_on"] = Text(edge, "last_changed_on");
                     }
                 }
                 rows.erase(std::remove_if(rows.begin(), rows.end(), [](const auto& row) {
@@ -1037,65 +1112,92 @@ namespace
                 }
                 for (const auto& [pair, edge] : strongest) rows.push_back(edge);
                 return true;
-            })) return;
-            m_lastRelationDecay = today;
+            })) Log(sesame::LogLevel::Warn, "写入关系更新失败");
         }
 
-        void Housekeeping()
+        void ApplyDailyMaintenance(Rows& rows, std::time_t now) const
         {
-            const auto now = std::time(nullptr);
             const auto today = Stamp(static_cast<double>(now), "%Y-%m-%d");
-            if (today == m_lastHousekeeping) return;
-            if (m_settings.forget)
+            const auto marker = std::find_if(rows.rbegin(), rows.rend(), [](const auto& row) {
+                return Text(row, "type") == "daily_maintenance";
+            });
+            const bool hasPreviousRun = marker != rows.rend();
+            if (hasPreviousRun && Text(*marker, "date") >= today) return;
+
+            std::tm previousDay{};
+            localtime_s(&previousDay, &now);
+            --previousDay.tm_mday;
+            previousDay.tm_hour = 12;
+            previousDay.tm_isdst = -1;
+            const auto yesterday = Stamp(static_cast<double>(std::mktime(&previousDay)), "%Y-%m-%d");
+            for (auto& row : rows)
             {
-                m_store.Commit([&](Rows& rows, long long&) {
-                    const auto count = rows.size();
-                    rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const auto& row) {
-                        if (Text(row, "type") != "event") return false;
-                        const auto importance = Value(row, "importance", 0.0);
-                        if (importance >= m_settings.protection) return false;
-                        const auto age = std::max(0.0, (static_cast<double>(now) -
-                            Value(row, "created_at", 0.0)) / 86400.0);
-                        return importance * std::pow(1 - m_settings.decay, age) < m_settings.threshold;
-                    }), rows.end());
-                    return rows.size() != count;
-                });
+                if (Text(row, "type") != "relation") continue;
+                const auto lastChanged = Text(row, "last_changed_on");
+                if (lastChanged >= yesterday) continue;
+                row["weight"] = std::round((Weight(row) - 0.1) * 100) / 100;
             }
+            if (hasPreviousRun) (*marker)["date"] = today;
+            else rows.push_back({{"type", "daily_maintenance"}, {"date", today}});
+
+            rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const auto& row) {
+                const auto type = Text(row, "type");
+                if (type == "relation") return Weight(row) < 1;
+                if (type != "event") return false;
+                const auto importance = Value(row, "importance", 0.0);
+                if (importance >= m_settings.protection) return false;
+                const auto age = std::max(0.0, (static_cast<double>(now) -
+                    Value(row, "created_at", 0.0)) / 86400.0);
+                return importance * std::pow(1 - m_settings.decay, age) < m_settings.threshold;
+            }), rows.end());
+        }
+
+        void BackupDaily()
+        {
+            const auto today = Stamp(static_cast<double>(std::time(nullptr)), "%Y-%m-%d");
+            if (today == m_lastBackupDate) return;
             const auto directory = m_store.Root() / "backups";
             fs::create_directories(directory);
-            if (!Store::Save(directory / (today + ".json"), m_store.Snapshot()))
+            try
             {
-                Log(sesame::LogLevel::Warn, "写入记忆备份失败");
+                m_store.Backup(directory / today);
+            }
+            catch (const std::exception& error)
+            {
+                Log(sesame::LogLevel::Warn, "写入记忆备份失败：" + std::string(error.what()));
                 return;
             }
             std::vector<fs::path> backups;
             for (const auto& entry : fs::directory_iterator(directory))
             {
                 const auto name = entry.path().filename().string();
-                if (entry.is_regular_file() && name.size() == 15 && name.substr(10) == ".json")
+                if (entry.is_directory() && name.size() == 10 &&
+                    fs::exists(entry.path() / "memory.db"))
                     backups.push_back(entry.path());
             }
             std::sort(backups.begin(), backups.end(), std::greater<fs::path>{});
             for (std::size_t i = static_cast<std::size_t>(m_settings.backupKeep); i < backups.size(); ++i)
             {
                 std::error_code error;
+                for (const auto* name : {"memory.db", "events.index", "videos.index"})
+                    fs::remove(backups[i] / name, error);
                 fs::remove(backups[i], error);
             }
-            m_lastHousekeeping = today;
+            m_lastBackupDate = today;
         }
 
         sesame::IBotContext& m_context;
         Settings m_settings;
-        Store m_store;
-        std::mutex m_workMutex, m_indexMutex;
-        std::condition_variable m_wake;
-        std::thread m_thread, m_videoRewriteThread;
+        DatabaseStore m_store;
+        std::mutex m_workMutex, m_indexMutex, m_personUpdateMutex;
+        std::condition_variable m_wake, m_personWake;
+        std::thread m_thread, m_personThread, m_videoRewriteThread;
         std::atomic<bool> m_stopping{false};
+        std::atomic<std::int64_t> m_selfQq{0};
         std::map<std::string, GroupState> m_groups;
         std::set<std::string> m_ready;
-        bool m_indexRequested = false;
-        int m_personCount = 0, m_relationCount = 0;
-        std::string m_lastRelationDecay, m_lastHousekeeping;
+        bool m_personReady = true;
+        std::string m_lastBackupDate;
     };
 
     std::string PersonCard(const Memory& memory, const std::string& query, const std::string& bot)
@@ -1300,8 +1402,9 @@ namespace
             {
                 const auto type = Text(row, "type");
                 ++counts[type];
-                if (!Vector(row).empty()) ++vectors[type];
             }
+            for (const std::string type : {"event", "video"})
+                if (const auto count = memory.IndexedCount(type)) vectors[type] = count;
             return Reply({{"counts", counts}, {"vectors", vectors}});
         }
 
@@ -1385,6 +1488,8 @@ namespace
                 if (Lower(Trim(Text(args, "scope"))) == "here" && turn.GetTarget().IsValid() &&
                     turn.GetTarget().GetKind() == sesame::TargetKind::Group)
                     group = std::to_string(turn.GetTarget().GetNumber());
+                if (Lower(Trim(Text(args, "scope"))) == "here" && group.empty())
+                    return ToolResult::Failure("当前会话没有群号。");
                 return ToolResult::Success(memory.Recall(Trim(Text(args, "query")), group));
             }},
             {"memory_person", "按名字或 QQ 查人物卡与跟机器人的关系。",

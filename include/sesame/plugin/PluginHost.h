@@ -16,6 +16,7 @@
 
 namespace sesame
 {
+    class ModelProviders;
     // 单个插件注册的工具记录，用于卸载时精确注销
     class PluginOwnedTool
     {
@@ -37,6 +38,21 @@ namespace sesame
         bool m_ownedByPlugin;
     };
 
+    class PluginContext;
+
+    struct PluginPromptHint
+    {
+        const PluginContext* owner;
+        std::string text;
+    };
+
+    struct PluginHintFactory
+    {
+        const PluginContext* owner;
+        std::string name;
+        std::function<std::string(const ToolContext&)> build;
+    };
+
     // 交付给插件的宿主上下文实现，限定插件只能经由它接触宿主
     class PluginContext final : public IBotContext
     {
@@ -51,17 +67,13 @@ namespace sesame
                       ILlmClient* llmClient,
                       ILlmClient* visionClient,
                       std::size_t visionMaxImageBytes,
-                      std::vector<std::string>* promptHints,
+                      std::vector<PluginPromptHint>* promptHints,
                       std::mutex* promptHintsMutex,
-                      std::vector<std::pair<std::string,
-                                            std::function<std::string(const ToolContext&)>>>*
-                          dynamicHints,
+                      std::vector<PluginHintFactory>* dynamicHints,
                       std::mutex* dynamicHintsMutex,
-                      std::vector<std::pair<std::string,
-                                            std::function<std::string(const ToolContext&)>>>*
-                          userHints,
+                      std::vector<PluginHintFactory>* userHints,
                       std::mutex* userHintsMutex,
-                      IStore* store);
+                      IStore* store, ModelProviders* models = nullptr);
 
         // 注册工具并记录归属，供卸载时注销
         void RegisterTool(ITool* tool) override;
@@ -128,6 +140,7 @@ namespace sesame
         void RegisterWebRoute(const std::string& path, HttpServer::Handler handler) override;
         const std::map<std::string, HttpServer::Handler>& GetWebRoutes() const;
         void RegisterTurnObserver(TurnObserver observer) override;
+        std::shared_ptr<IDatabase> OpenDatabase(const std::filesystem::path& file) override;
         const std::vector<TurnObserver>& GetTurnObservers() const;
 
     private:
@@ -159,27 +172,26 @@ namespace sesame
         std::size_t m_visionMaxImageBytes;
 
         // 每轮提示的共享容器，由 PluginHost 统一收拢
-        std::vector<std::string>* m_promptHints;
+        std::vector<PluginPromptHint>* m_promptHints;
 
         // 保护提示容器
         std::mutex* m_promptHintsMutex;
 
         // 动态提示工厂的共享容器
-        std::vector<std::pair<std::string, std::function<std::string(const ToolContext&)>>>*
-            m_dynamicHints;
+        std::vector<PluginHintFactory>* m_dynamicHints;
 
         // 保护动态提示容器
         std::mutex* m_dynamicHintsMutex;
 
         // 用户消息级提示的共享容器
-        std::vector<std::pair<std::string, std::function<std::string(const ToolContext&)>>>*
-            m_userHints;
+        std::vector<PluginHintFactory>* m_userHints;
 
         // 保护用户提示容器
         std::mutex* m_userHintsMutex;
 
         // 持久化存储指针，可为空
         IStore* m_store;
+        ModelProviders* m_models;
 
         // 本插件注册的工具记录
         std::vector<PluginOwnedTool> m_registeredTools;
@@ -203,7 +215,7 @@ namespace sesame
                    ILlmClient* llmClient,
                    ILlmClient* visionClient,
                    std::size_t visionMaxImageBytes,
-                   IStore* store);
+                   IStore* store, ModelProviders* models = nullptr);
 
         // 析构时卸载全部插件
         ~PluginHost();
@@ -222,6 +234,7 @@ namespace sesame
 
         // 返回已加载插件名称列表
         std::vector<std::string> GetPluginNames() const;
+        std::string GetToolOwner(const ITool* tool) const;
 
         // 返回所有插件注册的每轮提示
         std::vector<std::string> GetPromptHints() const;
@@ -292,26 +305,25 @@ namespace sesame
 
         // 持久化存储指针，可为空
         IStore* m_store;
+        ModelProviders* m_models;
 
         // 已加载插件列表
         std::vector<std::unique_ptr<LoadedPlugin>> m_plugins;
 
         // 插件注册的每轮提示
-        std::vector<std::string> m_promptHints;
+        std::vector<PluginPromptHint> m_promptHints;
 
         // 保护提示容器
         mutable std::mutex m_promptHintsMutex;
 
         // 插件注册的动态提示工厂
-        std::vector<std::pair<std::string, std::function<std::string(const ToolContext&)>>>
-            m_dynamicHints;
+        std::vector<PluginHintFactory> m_dynamicHints;
 
         // 保护动态提示容器
         mutable std::mutex m_dynamicHintsMutex;
 
         // 插件注册的用户消息级提示工厂
-        std::vector<std::pair<std::string, std::function<std::string(const ToolContext&)>>>
-            m_userHints;
+        std::vector<PluginHintFactory> m_userHints;
 
         // 保护用户提示容器
         mutable std::mutex m_userHintsMutex;

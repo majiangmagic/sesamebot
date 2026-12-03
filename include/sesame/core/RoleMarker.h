@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -16,7 +17,7 @@ namespace sesame
         Master
     };
 
-    // 角色标记器：按发言者身份在消息前注入系统标记，让模型知道该听谁的
+    // 根据实际发言者的 QQ 号生成本轮身份提示。
     class RoleMarker
     {
     public:
@@ -26,10 +27,8 @@ namespace sesame
         // 判断发言者的身份等级
         SpeakerRank RankOf(const std::string& senderId) const;
 
-        // 按身份装饰用户消息，普通群友原样返回
-        std::string Decorate(const std::string& senderId,
-                             const std::string& displayName,
-                             const std::string& text) const;
+        // 追加在本轮用户消息的最后一行，不进入聊天历史。
+        std::string BuildHint(std::int64_t senderNumber) const;
 
         // 返回是否配置了任何主人标识
         bool HasMasterConfigured() const;

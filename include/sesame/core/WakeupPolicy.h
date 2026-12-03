@@ -19,9 +19,6 @@ namespace sesame
 
         // 命中的规则标识，例如 mention、wake-word:肥鱼、continuation-window
         std::string reason;
-
-        // 是否需要以引用方式回复
-        bool preferReply = false;
     };
 
     // 唤醒策略配置

@@ -23,8 +23,19 @@ $env:VSLANG = '1033'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $buildDir = Join-Path $projectRoot 'build'
+$uiRoot = Join-Path $projectRoot 'ui'
 
-$configureArgs = "-S `"$projectRoot`" -B `"$buildDir`" -G Ninja -DCMAKE_BUILD_TYPE=$Config"
+Push-Location $uiRoot
+try {
+    npm.cmd ci --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw 'UI dependency installation failed' }
+    npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'UI build failed' }
+} finally {
+    Pop-Location
+}
+
+$configureArgs = "-S `"$projectRoot`" -B `"$buildDir`" -G Ninja -DCMAKE_BUILD_TYPE=$Config -DSESAME_BUILD_CONSOLE_WINDOW=ON"
 $buildArgs = "--build `"$buildDir`""
 
 if ($Clean) { $buildArgs += ' --clean-first' }
@@ -38,5 +49,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Output 'build succeeded'
+$uiOutput = Join-Path $buildDir 'bin/ui'
+New-Item -ItemType Directory -Path $uiOutput -Force | Out-Null
+Copy-Item -Path (Join-Path $uiRoot 'dist/*') -Destination $uiOutput -Recurse -Force
 Get-ChildItem (Join-Path $buildDir 'bin') -ErrorAction SilentlyContinue |
     Select-Object Name, Length | Format-Table -AutoSize

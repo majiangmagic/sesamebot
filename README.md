@@ -11,7 +11,7 @@
 - **插件系统**：C ABI 边界，动态库加载，插件只依赖头文件
 - **唤醒策略**：@、唤醒词、回复机器人、续聊窗口，避免无谓的 token 消耗
 - **人设与会话**：角色卡目录、会话历史注入、上下文裁剪
-- **WebUI 控制台**：内嵌 HTTP 服务 + 单页前端，状态/会话/插件/日志/角色卡切换
+- **WebUI 控制台**使用 Vue 和 TypeScript，提供进程启停、实时日志、会话、插件、表情库、记忆和角色卡管理。
 - **零硬编码**：端口、模型、密钥、路径、唤醒词全部来自环境变量
 
 ## 已实现的插件
@@ -27,7 +27,7 @@
 | `view_image` | `view_image` | GDI+（动图拼格、缩放） |
 | `watch_video` | `watch_video(path, force)` / `video_snapshot(path, at, count)` | `ffmpeg`、`ffprobe`、GDI+。下载 HTTP(S) 直链使用 Windows 的 `curl.exe` |
 | `qzone` | `qzone_post` / `qzone_list` / `qzone_detail` / `qzone_delete` / `qzone_set_privacy` / `qzone_rewrite` | 协议端空间接口 |
-| `voice_reply` | `voice_reply(text)` | MiniMax TTS |
+| `voice_reply` | `voice_reply(text)` | Windows 语音合成 |
 | `window_chat` | `stay_silent(reason)` | 无 |
 
 内置工具：`send_text`、`get_current_time`、`mention`、`reply`、`web_search`、`read_url`。
@@ -80,7 +80,7 @@ $env:SESAME_MCP_SERVERS = @'
 
 `hostArguments` 按远端工具名声明由宿主填写的参数。`sessionWorkspace` 会传入当前会话工作区的绝对路径。框架从模型的参数列表中隐藏该参数，注册时检查远端是否声明了对应的字符串参数。MCP 子进程重启后，框架会在首次调用相关工具前重新检查。
 
-行为：启动时串行握手；某个服务器起不来只记 `Warn` 并继续跑其余工具；工具名会清洗成小写并加前缀，若与已有工具重名则跳过并告警；子进程在宿主退出时终止，意外死亡后下一次调用会自动重启并重新握手。这套配置实测接入 22 个工具（`polylens-bilibili` 12 个 + `yt-dlp` 10 个）。
+行为：启动时串行握手（本机两个服务器合计约 2 秒）；某个服务器起不来只记 `Warn` 并继续跑其余工具；工具名会清洗成小写并加前缀，若与已有工具重名则跳过并告警；子进程在宿主退出时终止，意外死亡后下一次调用会自动重启并重新握手。这套配置实测接入 22 个工具（`polylens-bilibili` 12 个 + `yt-dlp` 10 个）。
 
 `bili_feed` 依赖已登录的 Polylens MCP，服务器前缀配置为 `bili_`，这样远端 `get_feed` 才会以 `bili_get_feed` 注册到宿主工具表。
 
@@ -91,7 +91,8 @@ $env:SESAME_MCP_SERVERS = @'
 
 - Windows + MSVC（VS 2022 BuildTools 即可）
 - CMake 3.20+ 与 Ninja
-- 随源码提供 nlohmann/json 头文件和 SQLite amalgamation
+- Node.js 22.12+ 和 npm，用于编译和运行本机控制台
+- 唯一第三方库：`third_party/nlohmann/json.hpp`（单头文件）
 - 图片处理用系统 GDI+（`gdiplus.dll`，Windows 自带，无需安装）
 - 可选：Ollama（`bge-m3`，语义检索）、`ffmpeg`、`yt-dlp`（视频抽帧）
 
@@ -110,31 +111,40 @@ $env:SESAME_MCP_SERVERS = @'
 build\bin\sesamebot.exe              主程序
 build\bin\sesame-tests.exe           离线单元测试
 build\bin\plugins\*.dll              插件
+build\bin\ui                        控制台静态文件
 ```
 
 > 构建脚本会设置必要的前置条件。**不要直接用裸 cmake 命令构建**，也不要复用别人的 build 目录：MSVC 的 `/showIncludes` 输出本地化后，若依赖前缀与实际不一致，头文件依赖会丢失，导致修改头文件不重编包含它的源文件，进而出现类大小不一致的栈越界崩溃。
 
 ## 运行
 
+在仓库根目录运行 `$env:SESAME_CONSOLE_ENV_FILE = Join-Path $PWD '.env'`，再运行 `node .\ui\console.mjs --open` 打开 SesameBot 控制台。控制台默认监听 `127.0.0.1:5100`，可从运行总览启动、停止和重启机器人。控制台在重启期间继续显示启动和连接进度，并从日志文件读取日志。C++ 接口端口默认为 `5098`。前端代码放在 `ui/`，可在该目录执行 `npm run dev` 预览页面。
+
+Windows 版控制台使用 WebView2 打开无标题栏窗口。拖动顶部窄边可移动窗口，双击可切换最大化，从边缘可调整大小。若 WebView2 窗口无法初始化，启动器会用浏览器打开控制台。
+
+在「模型提供商」中可以添加 OpenAI 兼容服务，同一服务可填写多个模型 ID。选择默认对话模型、默认视觉模型和插件覆盖后，保存即可应用到后续请求。已有 `.env` 对话和视觉配置可以继续选用。插件的文本调用默认选对话模型，图片默认选视觉模型。配置保存在运行目录的 `data/model-providers.json`，新增提供商的密钥由当前 Windows 用户加密。切换模型时，向量化、语音和 DeepSeek 专用联网工具继续使用各自的配置。
+
 ```powershell
-# 从环境变量读取模型密钥
-$env:DEEPSEEK_API_KEY = '<你的 API 密钥>'
+# 必需：模型密钥只从环境变量读取，不落盘
+$env:DEEPSEEK_API_KEY = 'sk-...'
 
 # 常用配置（全部可选，括号内为默认值）
 $env:SESAME_LISTEN_HOST = '127.0.0.1'      # 监听地址
 $env:SESAME_LISTEN_PORT = '6199'           # 监听端口，协议端反连此端口
 $env:SESAME_LLM_MODEL = 'deepseek-flash'   # 模型名
-$env:SESAME_WAKE_WORDS = '机器人,ds'  # 唤醒词，逗号分隔
+$env:SESAME_WAKE_WORDS = '大肥鱼,肥鱼,ds'  # 唤醒词，逗号分隔
 $env:SESAME_PLUGIN_DIRECTORY = 'plugins'   # 插件目录
-$env:SESAME_PERSONA_DIRECTORY = 'personas'
-$env:SESAME_PERSONA_NAME = 'example'
+$env:SESAME_PERSONA_PATH = 'config/persona.txt'
 $env:SESAME_LOG_LEVEL = 'Info'             # Trace/Debug/Info/Warn/Error
 
-New-Item -ItemType Directory -Force build\bin\personas | Out-Null
-Copy-Item config\persona.example.txt build\bin\personas\example.md
-Copy-Item webui build\bin -Recurse -Force
-Set-Location build\bin
-.\sesamebot.exe
+.\build\bin\sesamebot.exe
+```
+
+首次运行前把人设文件准备好：
+
+```powershell
+Copy-Item config\persona.example.txt config\persona.txt
+# 然后编辑 config\persona.txt
 ```
 
 ### 对接 snowluma
@@ -195,5 +205,7 @@ docs/                  文档
 
 ## 已知限制
 
-- 插件在启动时加载，更新 DLL 后需要重启。
-- 表情检索、长期记忆、语音和视频工具需要各自的外部服务或可执行程序。
+- 唤醒策略暂未包含语义门（第二模型判定「是否在对 bot 说话」），窗口内直接唤醒
+- 会话历史仅保存在内存，重启即丢失，持久化存储尚未接入
+- 未实现人设热更新、插件热加载
+- QQ 消息存储、长期记忆、MCP 工具尚未移植

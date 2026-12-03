@@ -56,6 +56,13 @@ endif()
 set(SESAME_PUBLIC_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 set(SESAME_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 
+include(Faiss.cmake)
+
+option(SESAME_BUILD_CONSOLE_WINDOW "Build the native Windows console window" OFF)
+if(WIN32 AND SESAME_BUILD_CONSOLE_WINDOW)
+    add_subdirectory(ui/windows)
+endif()
+
 # SQLite 静态库：官方 amalgamation，编译进主程序，无外部 DLL 依赖
 add_library(sesame-sqlite STATIC
     "${SESAME_THIRD_PARTY}/sqlite/sqlite-amalgamation-3540100/sqlite3.c")
@@ -96,6 +103,7 @@ add_library(sesame-core STATIC
     src/domain/Session.cpp
     src/llm/DeepSeekClient.cpp
     src/llm/LlmTypes.cpp
+    src/llm/ModelProviders.cpp
     src/logging/FileLogger.cpp
     src/media/ImageProcessor.cpp
     src/logging/Logger.cpp
@@ -104,6 +112,7 @@ add_library(sesame-core STATIC
     src/mcp/McpToolProvider.cpp
     src/net/HttpClient.cpp
     src/plugin/PluginHost.cpp
+    src/storage/PluginDatabase.cpp
     src/storage/SqliteStore.cpp
     src/storage/SessionWorkspace.cpp
     src/tools/BasicTools.cpp
@@ -128,7 +137,7 @@ target_include_directories(sesame-core
 
 # 平台依赖：Winsock 用于 OneBot 传输，WinHTTP 用于模型调用，SQLite 用于持久化
 if(WIN32)
-    target_link_libraries(sesame-core PUBLIC ws2_32 winhttp gdiplus sesame-sqlite)
+    target_link_libraries(sesame-core PUBLIC ws2_32 winhttp gdiplus sesame-sqlite PRIVATE sesame-faiss crypt32)
 endif()
 
 # 可执行入口，只负责依赖装配

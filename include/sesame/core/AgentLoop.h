@@ -13,6 +13,9 @@
 
 namespace sesame
 {
+    class ModelProviders;
+    class PluginHost;
+    struct ModelRouting;
     // 一次 Agent 循环的最终结果
     class AgentResult
     {
@@ -43,7 +46,9 @@ namespace sesame
         AgentLoop(ILlmClient& client,
                   ToolRegistry& tools,
                   RuntimeConfig config,
-                  std::shared_ptr<ILogger> logger);
+                  std::shared_ptr<ILogger> logger,
+                  const ModelProviders* models = nullptr,
+                  const PluginHost* plugins = nullptr);
 
         // 执行一次完整循环，返回最终文本或失败原因
         AgentResult Run(const ToolContext& context,
@@ -71,13 +76,16 @@ namespace sesame
     private:
         // 执行单个工具调用并返回回灌消息
         std::vector<ChatMessage> ExecuteToolCall(const ToolContext& context,
-                                                 const ToolCall& call);
+                                                 const ToolCall& call,
+                                                 const ModelRouting& routing);
 
         // 组装回灌给模型的工具消息文本：失败时钉一句"没数据、别编"
         static std::string BuildToolMessageText(const ToolResult& result);
 
         // 模型客户端引用
         ILlmClient& m_client;
+        const ModelProviders* m_models;
+        const PluginHost* m_plugins;
 
         // 工具注册表引用
         ToolRegistry& m_tools;

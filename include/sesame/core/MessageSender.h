@@ -33,10 +33,12 @@ namespace sesame
 
     // 从模型生成的公开回复中去掉聊天记录的行首、行尾标记。
     std::string StripContextMarkers(const std::string& text);
+    void RecordSentMention(const ToolContext& context, const std::string& qq, const std::string& text);
+    std::string StripMentionEcho(const ToolContext& context, std::string text);
 
     void SendDeferredReplies(IMessageSender& sender, const ToolContext& context);
     bool SendFinalReply(IMessageSender& sender, const ToolContext& context,
-                        const std::string& text, std::int64_t replyToMessageId = 0);
+                        const std::string& text);
 
     // 基于 OneBot 动作的消息发送实现
     class OneBotMessageSender final : public IMessageSender
@@ -60,7 +62,7 @@ namespace sesame
                        std::int64_t replyToMessageId) override;
 
         bool SendFinal(const ToolContext& context, const std::string& text,
-                       std::int64_t replyToMessageId, std::int64_t& sentMessageId);
+                       std::int64_t& sentMessageId);
 
     private:
         bool SendMessage(const MessageTarget& target, const std::string& text,

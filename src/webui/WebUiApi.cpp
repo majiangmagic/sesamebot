@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "sesame/core/SessionHistory.h"
+#include "sesame/llm/ModelProviders.h"
 
 namespace sesame
 {
@@ -19,7 +20,7 @@ namespace sesame
                        IOneBotTransport& transport,
                        PersonaProvider& persona,
                        IMessageSender& sender,
-                       std::shared_ptr<ILogger> logger)
+                       std::shared_ptr<ILogger> logger, ModelProviders& models)
         : m_config(config),
           m_runtime(runtime),
           m_tools(tools),
@@ -28,6 +29,7 @@ namespace sesame
           m_persona(persona),
           m_sender(sender),
           m_logger(std::move(logger)),
+          m_models(models),
           m_startedAt(std::chrono::steady_clock::now())
     {
     }
@@ -36,6 +38,9 @@ namespace sesame
     {
         server.Route("/api/status", [this](const HttpRequest& request) {
             return HandleStatus(request);
+        });
+        server.Route("/api/models", [this](const HttpRequest& request) {
+            return HandleModels(request);
         });
         server.Route("/api/plugins", [this](const HttpRequest& request) {
             return HandlePlugins(request);
@@ -90,9 +95,10 @@ namespace sesame
                                                                    : "stopped";
         payload["connections"] = m_transport.GetConnectedAccounts().size();
         payload["uptimeSeconds"] = uptime.count();
-        payload["model"] = m_config.llmModel;
-        payload["visionModel"] = m_config.visionModel.empty() ? m_config.llmModel
-                                                              : m_config.visionModel;
+        const auto routing = m_models.Snapshot();
+        payload["model"] = routing.chat->GetModelName();
+        payload["modelProvider"] = routing.chatProvider;
+        payload["visionModel"] = routing.vision->GetModelName();
         payload["toolCount"] = m_tools.GetTools().size();
         payload["pluginCount"] = m_plugins.GetPluginCount();
         payload["sessionCount"] = m_runtime.GetSessionCount();
@@ -118,9 +124,52 @@ namespace sesame
         payload["continuationWindowSeconds"] = m_config.continuationWindowSeconds;
 
         // 密钥只回报是否已配置，绝不回传内容
-        payload["apiKeyConfigured"] = !m_config.llmApiKeyEnv.empty();
+        payload["apiKeyConfigured"] = routing.chatReady;
 
         return HttpReply::Json(200, payload.dump(-1, ' ', false));
+    }
+
+    HttpReply WebUiApi::HandleModels(const HttpRequest& request)
+    {
+        const auto error = [](int status, const char* message) {
+            return HttpReply::Json(status, nlohmann::json({{"error", message}}).dump());
+        };
+        const auto port = ":" + std::to_string(m_config.webUiPort);
+        const auto host = request.GetHeader("host");
+        const auto origin = request.GetHeader("origin");
+        const auto site = request.GetHeader("sec-fetch-site");
+        if ((host != "127.0.0.1" + port && host != "localhost" + port) ||
+            (!origin.empty() && origin != "http://" + host) ||
+            (!site.empty() && site != "same-origin" && site != "none"))
+            return error(403, "请从本机控制台打开模型配置");
+        if (request.method == "GET")
+        {
+            auto settings = m_models.Settings();
+            settings["loadedPlugins"] = m_plugins.GetPluginNames();
+            return HttpReply::Json(200, settings.dump());
+        }
+        if (request.method != "POST") return error(405, "请求方法无效");
+        const auto contentType = request.GetHeader("content-type");
+        if (contentType != "application/json" && contentType.rfind("application/json;", 0) != 0)
+            return error(400, "请求需要使用 JSON");
+        try
+        {
+            auto settings = m_models.Save(nlohmann::json::parse(request.body));
+            settings["loadedPlugins"] = m_plugins.GetPluginNames();
+            return HttpReply::Json(200, settings.dump());
+        }
+        catch (const nlohmann::json::exception&)
+        {
+            return error(400, "模型配置格式无效");
+        }
+        catch (const std::invalid_argument& failure)
+        {
+            return error(400, failure.what());
+        }
+        catch (const std::exception&)
+        {
+            return error(500, "无法保存模型配置或密钥");
+        }
     }
 
     HttpReply WebUiApi::HandlePlugins(const HttpRequest& request)

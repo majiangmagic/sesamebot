@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include "sesame/plugin/PluginAbi.h"
+#include "sesame/llm/ModelProviders.h"
 #include "sesame/transport/Sha1Base64.h"
 
 namespace sesame
@@ -137,17 +138,13 @@ namespace sesame
                                  ILlmClient* llmClient,
                                  ILlmClient* visionClient,
                                  std::size_t visionMaxImageBytes,
-                                 std::vector<std::string>* promptHints,
+                                 std::vector<PluginPromptHint>* promptHints,
                                  std::mutex* promptHintsMutex,
-                                 std::vector<std::pair<
-                                     std::string,
-                                     std::function<std::string(const ToolContext&)>>>* dynamicHints,
+                                 std::vector<PluginHintFactory>* dynamicHints,
                                  std::mutex* dynamicHintsMutex,
-                                 std::vector<std::pair<
-                                     std::string,
-                                     std::function<std::string(const ToolContext&)>>>* userHints,
+                                 std::vector<PluginHintFactory>* userHints,
                                  std::mutex* userHintsMutex,
-                                 IStore* store)
+                                 IStore* store, ModelProviders* models)
         : m_pluginName(std::move(pluginName)),
           m_tools(tools),
           m_logger(logger),
@@ -163,7 +160,8 @@ namespace sesame
           m_dynamicHintsMutex(dynamicHintsMutex),
           m_userHints(userHints),
           m_userHintsMutex(userHintsMutex),
-          m_store(store)
+          m_store(store),
+          m_models(models)
     {
     }
 
@@ -171,7 +169,10 @@ namespace sesame
                                     const std::string& userText,
                                     const std::string& model)
     {
-        if (m_llmClient == nullptr || userText.empty())
+        const auto routing = m_models ? m_models->Snapshot() : ModelRouting{};
+        const auto selected = routing.ForPlugin(m_pluginName, false);
+        auto* client = selected ? selected.get() : m_llmClient;
+        if (client == nullptr || userText.empty())
         {
             return std::string();
         }
@@ -184,9 +185,9 @@ namespace sesame
         options.enableTools = false;
         options.maxOutputTokens = 1200;
         options.temperature = 0.3;
-        options.model = model;
+        if (!routing.plugins.count(m_pluginName)) options.model = model;
 
-        const ChatResponse response = m_llmClient->Chat(messages, {}, options);
+        const ChatResponse response = client->Chat(messages, {}, options);
         if (!response.succeeded)
         {
             if (m_logger)
@@ -246,7 +247,7 @@ namespace sesame
         }
 
         std::lock_guard<std::mutex> guard(*m_dynamicHintsMutex);
-        m_dynamicHints->emplace_back(name, std::move(factory));
+        m_dynamicHints->push_back({this, name, std::move(factory)});
 
         if (m_logger)
         {
@@ -265,7 +266,7 @@ namespace sesame
         }
 
         std::lock_guard<std::mutex> guard(*m_userHintsMutex);
-        m_userHints->emplace_back(name, std::move(factory));
+        m_userHints->push_back({this, name, std::move(factory)});
 
         if (m_logger)
         {
@@ -282,7 +283,7 @@ namespace sesame
         }
 
         std::lock_guard<std::mutex> guard(*m_promptHintsMutex);
-        m_promptHints->push_back(hint);
+        m_promptHints->push_back({this, hint});
 
         if (m_logger)
         {
@@ -373,6 +374,13 @@ namespace sesame
         return m_scheduler;
     }
 
+    std::shared_ptr<IDatabase> OpenPluginDatabase(const std::filesystem::path& file);
+
+    std::shared_ptr<IDatabase> PluginContext::OpenDatabase(const std::filesystem::path& file)
+    {
+        return OpenPluginDatabase(file);
+    }
+
     IHttpClient* PluginContext::GetHttpClient()
     {
         return m_httpClient;
@@ -427,7 +435,9 @@ namespace sesame
                                              const std::string& prompt)
     {
         // 主模型本身支持图片输入，优先用专用视觉模型（若配置），否则回落到主模型
-        ILlmClient* model = (m_visionClient != nullptr) ? m_visionClient : m_llmClient;
+        const auto selected = m_models ? m_models->Snapshot().ForPlugin(m_pluginName, true) : nullptr;
+        ILlmClient* model = selected ? selected.get() :
+            (m_visionClient != nullptr ? m_visionClient : m_llmClient);
 
         if (model == nullptr || imageUrl.empty())
         {
@@ -545,7 +555,7 @@ namespace sesame
                            ILlmClient* llmClient,
                            ILlmClient* visionClient,
                            std::size_t visionMaxImageBytes,
-                           IStore* store)
+                           IStore* store, ModelProviders* models)
         : m_tools(tools),
           m_logger(std::move(logger)),
           m_transport(transport),
@@ -554,7 +564,8 @@ namespace sesame
           m_llmClient(llmClient),
           m_visionClient(visionClient),
           m_visionMaxImageBytes(visionMaxImageBytes),
-          m_store(store)
+          m_store(store),
+          m_models(models)
     {
     }
 
@@ -633,7 +644,7 @@ namespace sesame
                                                          &m_dynamicHintsMutex,
                                                          &m_userHints,
                                                          &m_userHintsMutex,
-                                                         m_store);
+                                                         m_store, m_models);
 
         IPlugin* instance = nullptr;
         const bool created = InvokeGuarded(m_logger, plugin.name, "create", [&]() {
@@ -647,7 +658,6 @@ namespace sesame
                 m_logger->Write(LogLevel::Error, "plugin",
                                 plugin.name + " failed to create plugin instance");
             }
-            plugin.context.reset();
             return false;
         }
 
@@ -676,7 +686,7 @@ namespace sesame
 
         if (!CreateInstance(*plugin))
         {
-            FreeLibrary(module);
+            ReleasePlugin(*plugin);
             return false;
         }
 
@@ -775,6 +785,20 @@ namespace sesame
             plugin.instance = nullptr;
         }
 
+        if (plugin.context)
+        {
+            const auto ownedByPlugin = [&](const auto& hint) {
+                return hint.owner == plugin.context.get();
+            };
+            // Destroy DLL-owned callbacks before unloading their code.
+            std::scoped_lock lock(m_promptHintsMutex, m_dynamicHintsMutex, m_userHintsMutex);
+            const auto removeOwnedHints = [&](auto& hints) {
+                hints.erase(std::remove_if(hints.begin(), hints.end(), ownedByPlugin), hints.end());
+            };
+            removeOwnedHints(m_promptHints);
+            removeOwnedHints(m_dynamicHints);
+            removeOwnedHints(m_userHints);
+        }
         plugin.context.reset();
 
         if (plugin.module != nullptr)
@@ -803,13 +827,18 @@ namespace sesame
     std::vector<std::string> PluginHost::GetPromptHints() const
     {
         std::lock_guard<std::mutex> guard(m_promptHintsMutex);
-        return m_promptHints;
+        std::vector<std::string> hints;
+        hints.reserve(m_promptHints.size());
+        for (const auto& item : m_promptHints)
+        {
+            hints.push_back(item.text);
+        }
+        return hints;
     }
 
     std::vector<std::string> PluginHost::BuildDynamicHints(const ToolContext& context) const
     {
-        std::vector<std::pair<std::string, std::function<std::string(const ToolContext&)>>>
-            factories;
+        std::vector<PluginHintFactory> factories;
         {
             std::lock_guard<std::mutex> guard(m_dynamicHintsMutex);
             factories = m_dynamicHints;
@@ -818,13 +847,13 @@ namespace sesame
         std::vector<std::string> hints;
         for (const auto& item : factories)
         {
-            if (!item.second)
+            if (!item.build)
             {
                 continue;
             }
             try
             {
-                const std::string hint = item.second(context);
+                const std::string hint = item.build(context);
                 if (!hint.empty())
                 {
                     hints.push_back(hint);
@@ -835,7 +864,7 @@ namespace sesame
                 if (m_logger)
                 {
                     m_logger->Write(LogLevel::Warn, "plugin",
-                                    "dynamic hint " + item.first + " threw: " + error.what());
+                                    "dynamic hint " + item.name + " threw: " + error.what());
                 }
             }
             catch (...)
@@ -843,7 +872,7 @@ namespace sesame
                 if (m_logger)
                 {
                     m_logger->Write(LogLevel::Warn, "plugin",
-                                    "dynamic hint " + item.first + " threw unknown exception");
+                                    "dynamic hint " + item.name + " threw unknown exception");
                 }
             }
         }
@@ -852,8 +881,7 @@ namespace sesame
 
     std::vector<std::string> PluginHost::BuildUserHints(const ToolContext& context) const
     {
-        std::vector<std::pair<std::string, std::function<std::string(const ToolContext&)>>>
-            factories;
+        std::vector<PluginHintFactory> factories;
         {
             std::lock_guard<std::mutex> guard(m_userHintsMutex);
             factories = m_userHints;
@@ -862,13 +890,13 @@ namespace sesame
         std::vector<std::string> hints;
         for (const auto& item : factories)
         {
-            if (!item.second)
+            if (!item.build)
             {
                 continue;
             }
             try
             {
-                const std::string hint = item.second(context);
+                const std::string hint = item.build(context);
                 if (!hint.empty())
                 {
                     hints.push_back(hint);
@@ -879,7 +907,7 @@ namespace sesame
                 if (m_logger)
                 {
                     m_logger->Write(LogLevel::Warn, "plugin",
-                                    "user hint " + item.first + " threw: " + error.what());
+                                    "user hint " + item.name + " threw: " + error.what());
                 }
             }
             catch (...)
@@ -887,7 +915,7 @@ namespace sesame
                 if (m_logger)
                 {
                     m_logger->Write(LogLevel::Warn, "plugin",
-                                    "user hint " + item.first + " threw unknown exception");
+                                    "user hint " + item.name + " threw unknown exception");
                 }
             }
         }
@@ -897,6 +925,18 @@ namespace sesame
     std::size_t PluginHost::GetPluginCount() const
     {
         return m_plugins.size();
+    }
+
+    std::string PluginHost::GetToolOwner(const ITool* tool) const
+    {
+        for (const auto& plugin : m_plugins)
+        {
+            for (const auto& entry : plugin->context->GetRegisteredTools())
+            {
+                if (entry.GetTool() == tool) return plugin->name;
+            }
+        }
+        return {};
     }
 
     std::vector<std::string> PluginHost::GetPluginNames() const

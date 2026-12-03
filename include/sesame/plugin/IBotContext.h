@@ -9,6 +9,7 @@
 #include "sesame/core/IScheduler.h"
 #include "sesame/logging/Logger.h"
 #include "sesame/tools/ITool.h"
+#include "sesame/storage/IDatabase.h"
 #include "sesame/webui/HttpServer.h"
 
 namespace sesame
@@ -92,5 +93,8 @@ namespace sesame
         using TurnObserver = std::function<void(const InboundEvent&, bool continuation,
                                                 const std::string& reply)>;
         virtual void RegisterTurnObserver(TurnObserver observer) = 0;
+
+        // Opens or creates a SQLite file. Use a plugin-owned path.
+        virtual std::shared_ptr<IDatabase> OpenDatabase(const std::filesystem::path& file) = 0;
     };
 }

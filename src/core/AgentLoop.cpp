@@ -1,5 +1,7 @@
 #include "sesame/core/AgentLoop.h"
 #include "sesame/core/MessageSender.h"
+#include "sesame/llm/ModelProviders.h"
+#include "sesame/plugin/PluginHost.h"
 
 namespace sesame
 {
@@ -50,8 +52,10 @@ namespace sesame
     AgentLoop::AgentLoop(ILlmClient& client,
                          ToolRegistry& tools,
                          RuntimeConfig config,
-                         std::shared_ptr<ILogger> logger)
-        : m_client(client), m_tools(tools), m_config(std::move(config)), m_logger(std::move(logger))
+                         std::shared_ptr<ILogger> logger, const ModelProviders* models,
+                         const PluginHost* plugins)
+        : m_client(client), m_models(models), m_plugins(plugins), m_tools(tools),
+          m_config(std::move(config)), m_logger(std::move(logger))
     {
     }
 
@@ -74,7 +78,8 @@ namespace sesame
     }
 
     std::vector<ChatMessage> AgentLoop::ExecuteToolCall(const ToolContext& context,
-                                                        const ToolCall& call)
+                                                        const ToolCall& call,
+                                                        const ModelRouting& routing)
     {
         ITool* tool = m_tools.Find(call.GetName());
 
@@ -130,7 +135,34 @@ namespace sesame
             {
                 imageMessage.AddImageUrl(url);
             }
-            produced.push_back(std::move(imageMessage));
+            const auto imageModel = routing.ForPlugin(
+                tool && m_plugins ? m_plugins->GetToolOwner(tool) : std::string(), true);
+            if (!imageModel || imageModel == routing.chat)
+            {
+                produced.push_back(std::move(imageMessage));
+            }
+            else
+            {
+                std::vector<ChatMessage> visualMessages;
+                visualMessages.emplace_back(MessageRole::System,
+                    "根据图片说明真实可见的内容。按图片顺序保留编号和关键信息。");
+                ChatMessage visualInput(MessageRole::User, result.GetContent());
+                for (const auto& url : result.GetImageUrls()) visualInput.AddImageUrl(url);
+                visualMessages.push_back(std::move(visualInput));
+                LlmOptions options;
+                options.enableTools = false;
+                options.maxOutputTokens = 1500;
+                const auto description = imageModel->Chat(visualMessages, {}, options);
+                const auto& text = description.content;
+                ChatMessage described(MessageRole::Tool, produced.front().GetContent() +
+                    (description.succeeded && !text.empty() ? "\n视觉模型描述：\n" + text :
+                     "\n视觉模型未返回有效描述，无法判断画面。"));
+                described.SetToolCallId(call.GetId());
+                produced.front() = std::move(described);
+                if ((!description.succeeded || text.empty()) && m_logger)
+                    m_logger->Write(LogLevel::Warn, "agent",
+                                    "visual model failed for tool " + call.GetName());
+            }
         }
 
         return produced;
@@ -164,6 +196,8 @@ namespace sesame
                                const std::string& userText)
     {
         AgentResult result;
+        const auto routing = m_models ? m_models->Snapshot() : ModelRouting{};
+        auto& client = routing.chat ? *routing.chat : m_client;
 
         // 组装初始消息序列：系统提示 + 历史 + 本次输入
         std::vector<ChatMessage> messages;
@@ -237,7 +271,7 @@ namespace sesame
         {
             result.steps = step + 1;
 
-            ChatResponse response = m_client.Chat(messages, tools, options);
+            ChatResponse response = client.Chat(messages, tools, options);
             result.promptTokens += response.promptTokens;
             result.completionTokens += response.completionTokens;
 
@@ -258,7 +292,7 @@ namespace sesame
             if (!response.HasToolCalls())
             {
                 result.succeeded = true;
-                result.finalText = StripContextMarkers(response.content);
+                result.finalText = StripMentionEcho(context, StripContextMarkers(response.content));
                 if (m_logger)
                 {
                     m_logger->Write(LogLevel::Info, "agent",
@@ -283,7 +317,7 @@ namespace sesame
             std::vector<ChatMessage> imageMessages;
             for (const ToolCall& call : response.toolCalls)
             {
-                for (ChatMessage& produced : ExecuteToolCall(context, call))
+                for (ChatMessage& produced : ExecuteToolCall(context, call, routing))
                 {
                     if (produced.GetRole() == MessageRole::Tool)
                     {

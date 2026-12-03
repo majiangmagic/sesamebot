@@ -33,6 +33,10 @@ namespace sesame
         {
             m_workerThread.join();
         }
+
+        std::scoped_lock lock(m_entriesMutex, m_queueMutex);
+        m_readyQueue.clear();
+        m_entries.clear();
     }
 
     std::string TaskScheduler::NextTaskId()

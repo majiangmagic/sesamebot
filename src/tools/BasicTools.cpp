@@ -155,12 +155,10 @@ namespace sesame
     {
         m_name = "mention";
         m_description =
-            "Mention one person and say something to them.\n"
-            "Use it to get someone's attention, remind them, or hand a question over.\n"
-            "One mention is enough — do not spam it and do not mention a crowd.\n"
-            "Args:\n"
-            "    qq(string): the QQ number, digits only\n"
-            "    text(string): what to say after the mention";
+            "真正艾特一位 QQ 用户，并立即把 text 发送到当前会话。"
+            "qq 只填数字，text 只写艾特后要发的正文。"
+            "工具成功后，该条艾特和正文已经发出。只有还有其他要求时才继续，"
+            "只处理未完成的部分，不要重复艾特、复述或另发确认。";
         m_parametersJson =
             R"({"type":"object","properties":{"qq":{"type":"string","description":"QQ number, digits only"},"text":{"type":"string","description":"What to say after the mention"}},"required":["qq","text"]})";
     }
@@ -255,7 +253,12 @@ namespace sesame
             return ToolResult::Failure("send failed");
         }
 
-        return ToolResult::Success("mentioned " + qq + ": " + text);
+        RecordSentMention(context, qq, text);
+        return ToolResult::Success(nlohmann::json{
+            {"ok", true}, {"status", "sent"}, {"qq", qq}, {"text", text},
+            {"instruction", "艾特和正文已发到当前会话。只有这项要求时直接结束本轮，不再发正文或确认。"
+                            "还有其他要求时，只处理尚未完成的部分，不要再次艾特同一人或复述已发的内容。"}
+        }.dump());
     }
 
     ReplyTool::ReplyTool(IMessageSender& sender)
@@ -263,14 +266,8 @@ namespace sesame
     {
         m_name = "reply";
         m_description =
-            "Reply to a specific earlier message, quoting it.\n"
-            "Use it when the conversation has several threads and you need to make clear "
-            "which one you are answering.\n"
-            "The message id comes from the metadata of a message, or from the #id suffix "
-            "in history.\n"
-            "Args:\n"
-            "    message_id(integer): id of the message to quote\n"
-            "    text(string): what to say";
+            "发送一条带 QQ 引用的消息到当前会话。message_id 是要引用的消息 ID，"
+            "可从当前消息的元信息或历史消息末尾的 #数字 获取。text 是要发送的正文。";
         m_parametersJson =
             R"({"type":"object","properties":{"message_id":{"type":"integer","description":"Id of the message to quote"},"text":{"type":"string","description":"What to say"}},"required":["message_id","text"]})";
     }

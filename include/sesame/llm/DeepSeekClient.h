@@ -16,7 +16,7 @@ namespace sesame
     public:
         // 以配置、密钥与日志器构造客户端
         DeepSeekClient(RuntimeConfig config, std::string apiKey,
-                       std::shared_ptr<ILogger> logger);
+                       std::shared_ptr<ILogger> logger, bool allowRedirects = true);
 
         // 发起一次对话请求
         ChatResponse Chat(const std::vector<ChatMessage>& messages,
@@ -56,6 +56,7 @@ namespace sesame
 
         // API 密钥
         std::string m_apiKey;
+        bool m_allowRedirects;
 
         // 日志器
         std::shared_ptr<ILogger> m_logger;

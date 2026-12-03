@@ -1,13 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
-#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
-#include <windows.h>
 #include <nlohmann/json.hpp>
 
 namespace memory
@@ -35,6 +35,19 @@ namespace memory
             text.substr(begin, text.find_last_not_of(" \t\r\n") - begin + 1);
     }
 
+    inline bool ContainsNumber(const std::string& text, const std::string& number)
+    {
+        if (number.empty()) return false;
+        for (auto pos = text.find(number); pos != std::string::npos; pos = text.find(number, pos + 1))
+        {
+            const auto end = pos + number.size();
+            if ((pos == 0 || !std::isdigit(static_cast<unsigned char>(text[pos - 1]))) &&
+                (end == text.size() || !std::isdigit(static_cast<unsigned char>(text[end]))))
+                return true;
+        }
+        return false;
+    }
+
     inline Json ReadJson(const fs::path& path)
     {
         std::ifstream input(path, std::ios::binary);
@@ -43,12 +56,11 @@ namespace memory
 
     using Rows = std::vector<Json>;
 
-    class Store
+    class LegacyStore
     {
     public:
-        explicit Store(fs::path root) : m_root(std::move(root))
+        explicit LegacyStore(fs::path root) : m_root(std::move(root))
         {
-            fs::create_directories(m_root);
             const auto current = m_root / "memory-v2.json";
             if (fs::exists(current))
             {
@@ -62,97 +74,35 @@ namespace memory
                 ImportJsonl();
             }
 
-            for (auto& row : m_rows)
+            std::unordered_map<long long, std::string> eventGroups;
+            for (const auto& row : m_rows)
             {
-                if (Text(row, "type") == "event" || Text(row, "type") == "video" ||
-                    Text(row, "type") == "pending")
+                const auto type = Text(row, "type");
+                if (type == "event" || type == "video" || type == "pending")
                 {
                     const auto id = Value(row, "id", 0LL);
                     if (id > 0) m_nextId = std::max(m_nextId, id + 1);
+                    if (type == "event" && id > 0) eventGroups.emplace(id, Text(row, "group"));
                 }
             }
             for (auto& row : m_rows)
             {
-                if (Text(row, "type") == "event" || Text(row, "type") == "video" ||
-                    Text(row, "type") == "pending")
+                const auto type = Text(row, "type");
+                if (type == "event" || type == "video" || type == "pending")
                 {
                     if (Value(row, "id", 0LL) <= 0) row["id"] = m_nextId++;
+                }
+                if (type == "person_pending" && Text(row, "group").empty())
+                {
+                    const auto event = eventGroups.find(Value(row, "event_id", 0LL));
+                    if (event != eventGroups.end()) row["group"] = event->second;
                 }
             }
             ReplayJournal();
         }
 
-        const fs::path& Root() const { return m_root; }
-
-        Rows Snapshot() const
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            return m_rows;
-        }
-
-        Rows OfType(const std::string& type) const
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            Rows rows;
-            for (const auto& row : m_rows)
-            {
-                if (Text(row, "type") == type) rows.push_back(row);
-            }
-            return rows;
-        }
-
-        // Pending rows are journaled on arrival so a restart can resume the conversation.
-        bool Capture(Json row)
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            const auto message = Text(row, "message");
-            const auto group = Text(row, "group");
-            if (!message.empty() && std::any_of(m_rows.begin(), m_rows.end(), [&](const auto& item) {
-                    return Text(item, "type") == "pending" && Text(item, "group") == group &&
-                           Text(item, "message") == message;
-                }))
-            {
-                return false;
-            }
-            row["id"] = m_nextId++;
-            std::ofstream output(m_root / "pending.jsonl", std::ios::app | std::ios::binary);
-            output << '\n' << row.dump() << '\n';
-            output.close();
-            if (!output) throw std::runtime_error("写入待总结消息失败");
-            m_rows.push_back(std::move(row));
-            return true;
-        }
-
-        template<typename Update>
-        bool Commit(Update update)
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            auto rows = m_rows;
-            if (!update(rows, m_nextId)) return false;
-            auto snapshot = Json(rows);
-            snapshot.push_back({{"type", "watermark"}, {"id", m_nextId - 1}});
-            if (!Save(m_root / "memory-v2.json", snapshot)) return false;
-            m_rows.swap(rows);
-            // The committed snapshot carries the journal watermark. An interrupted
-            // truncation is safe because reopening only replays newer ids.
-            std::ofstream reset(m_root / "pending.jsonl", std::ios::binary | std::ios::trunc);
-            return true;
-        }
-
-        static bool Save(const fs::path& file, const Json& data)
-        {
-            const auto temporary = fs::path(file).concat(L".tmp");
-            std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-            output << data.dump();
-            output.close();
-            if (output && MoveFileExW(temporary.c_str(), file.c_str(),
-                                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-                return true;
-
-            std::error_code error;
-            fs::remove(temporary, error);
-            return false;
-        }
+        const Rows& Snapshot() const { return m_rows; }
+        long long NextId() const { return m_nextId; }
 
     private:
         void ImportJsonl()
@@ -210,7 +160,6 @@ namespace memory
         }
 
         fs::path m_root;
-        mutable std::mutex m_mutex;
         Rows m_rows;
         long long m_nextId = 1;
     };

@@ -1,4 +1,5 @@
 #include "sesame/core/LlmSemanticGate.h"
+#include "sesame/llm/ModelProviders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -28,8 +29,9 @@ namespace sesame
         }
     }
 
-    LlmSemanticGate::LlmSemanticGate(ILlmClient& client, std::shared_ptr<ILogger> logger)
-        : m_client(client), m_logger(std::move(logger))
+    LlmSemanticGate::LlmSemanticGate(ILlmClient& client, std::shared_ptr<ILogger> logger,
+                                     const ModelProviders* models)
+        : m_client(client), m_models(models), m_logger(std::move(logger))
     {
     }
 
@@ -136,7 +138,10 @@ namespace sesame
         options.maxOutputTokens = 256;
         options.temperature = 0.0;
 
-        const ChatResponse response = m_client.Chat(messages, {}, options);
+        const auto routing = m_models ? m_models->Snapshot() : ModelRouting{};
+        if (m_models && !routing.chatReady) return {};
+        const ChatResponse response =
+            (routing.chat ? *routing.chat : m_client).Chat(messages, {}, options);
         if (!response.succeeded)
         {
             verdict.evaluated = false;

@@ -100,7 +100,7 @@ namespace sesame
         // WebUI 访问令牌，为空表示不校验
         std::string webUiToken;
         // WebUI 静态文件目录
-        std::string webUiDirectory = "webui";
+        std::string webUiDirectory = "ui";
         // 外部 MCP 服务器列表，来自 SESAME_MCP_SERVERS 的 JSON 数组文本
         std::vector<McpServerConfig> mcpServers;
         std::string mcpConfigWarning;

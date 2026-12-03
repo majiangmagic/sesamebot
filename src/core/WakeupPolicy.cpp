@@ -71,7 +71,7 @@ namespace sesame
             return decision;
         }
 
-        // 回复机器人的消息，等价于对话延续，且需要带上引用
+        // 引用机器人发出的消息时唤醒
         if (event.GetReplyToMessageId() != 0 &&
             m_tracker.WasSentByBot(event.GetReplyToMessageId()))
         {
