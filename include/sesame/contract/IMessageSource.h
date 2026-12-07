@@ -15,7 +15,7 @@ namespace sesame
 
         virtual bool Start() = 0;
         virtual void Stop() = 0;
-        // 回调可并发处理不同会话，同一会话的事件按入队顺序调用
+        // 回调可能并发执行。消息来源按会话限制并发并为超限事件排队
         virtual void SetEventHandler(EventHandler handler) = 0;
         virtual TransportState GetState() const = 0;
         virtual std::vector<std::string> GetConnectedAccounts() const = 0;

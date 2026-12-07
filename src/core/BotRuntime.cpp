@@ -45,7 +45,7 @@ namespace sesame
         summary << "listen=" << m_config.listenHost << ":" << m_config.listenPort
                 << " model=" << m_config.llmModel
                 << " maxAgentSteps=" << m_config.maxAgentSteps
-                << " messageWorkers=" << m_config.messageWorkerCount
+                << " messageWorkersPerSession=" << m_config.messageWorkerCount
                 << " historyLimit=" << m_config.historyLimit
                 << " continuationWindow=" << m_config.continuationWindowSeconds << "s"
                 << " pluginDirectory=" << m_config.pluginDirectory;

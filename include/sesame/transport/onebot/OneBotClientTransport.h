@@ -2,13 +2,11 @@
 
 #include <atomic>
 #include <condition_variable>
-#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
-#include <unordered_set>
 #include <vector>
 
 #include "sesame/api/OneBotTypes.h"
@@ -19,6 +17,8 @@
 
 namespace sesame
 {
+    class InboundEventQueue;
+
     // OneBot v11 客户端传输：主动连接协议端提供的 WS 服务，适用于不改动协议端配置的场景
     class OneBotClientTransport final : public IOneBotTransport
     {
@@ -50,9 +50,6 @@ namespace sesame
     private:
         // 读线程主循环，负责收帧与分流
         void ReadLoop();
-
-        // 分发工作线程主循环，同一会话串行消费，不同会话可并发
-        void DispatchLoop();
 
         // 处理一帧文本
         void HandleText(const std::string& text);
@@ -105,28 +102,14 @@ namespace sesame
         // 回显自增序号
         std::atomic<std::uint64_t> m_echoCounter;
 
-        // 待分发事件队列
-        std::deque<InboundEvent> m_eventQueue;
-
-        // 当前正在处理的会话，防止同一会话的消息乱序并发
-        std::unordered_set<std::string> m_activeSessions;
-
-        // 保护事件队列的互斥量
-        std::mutex m_queueMutex;
-
-        // 队列非空时唤醒分发线程
-        std::condition_variable m_queueCondition;
-
         // 读线程
         std::thread m_readThread;
 
-        // 事件分发工作线程
-        std::vector<std::thread> m_dispatchThreads;
+        // 每个会话独立限流和排队
+        std::unique_ptr<InboundEventQueue> m_eventQueue;
 
         // 读线程是否继续运行
         std::atomic<bool> m_reading;
 
-        // 分发线程是否继续运行
-        std::atomic<bool> m_dispatching;
     };
 }

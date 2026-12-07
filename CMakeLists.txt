@@ -194,6 +194,12 @@ add_executable(sesame-mcp-tests tests/unit/mcp_config_test.cpp)
 
 target_link_libraries(sesame-mcp-tests PRIVATE sesame-core)
 
+add_executable(sesame-inbound-queue-tests tests/unit/inbound_event_queue_test.cpp)
+
+target_include_directories(sesame-inbound-queue-tests PRIVATE "${CMAKE_SOURCE_DIR}/src/transport/onebot")
+
+target_link_libraries(sesame-inbound-queue-tests PRIVATE sesame-core)
+
 # 打开测试时注册 ctest
 enable_testing()
 
@@ -202,6 +208,8 @@ add_test(NAME wakeup_policy COMMAND sesame-tests)
 add_test(NAME session_history COMMAND sesame-history-tests)
 
 add_test(NAME mcp_config COMMAND sesame-mcp-tests)
+
+add_test(NAME inbound_event_queue COMMAND sesame-inbound-queue-tests)
 
 # 群转发插件：转发已有消息、跨群广播
 add_library(sesame-plugin-group-forward SHARED plugins/group_forward/main.cpp)

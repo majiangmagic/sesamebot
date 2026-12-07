@@ -614,9 +614,8 @@ namespace
                 pluginHost.NotifyTurn(event, continuation, reply);
             });
         sesame::IMessageSource& messageSource = *transport;
-        messageSource.SetEventHandler([&inbound](const sesame::InboundEvent& event,
-                                                 bool& discardQueuedMessages) {
-            inbound.Handle(event, discardQueuedMessages);
+        messageSource.SetEventHandler([&inbound](const sesame::InboundEvent& event) {
+            inbound.Handle(event);
         });
 
         if (!messageSource.Start())

@@ -145,7 +145,7 @@ namespace sesame
     {
     }
 
-    void InboundMessageHandler::Handle(const InboundEvent& event, bool& discardQueuedMessages)
+    void InboundMessageHandler::Handle(const InboundEvent& event)
     {
         const bool isRecall = event.GetKind() == EventKind::Recall;
         if (event.GetKind() != EventKind::Message && !isRecall)
@@ -157,7 +157,7 @@ namespace sesame
         const std::string sessionKey = target.ToSessionId();
         const std::string traceId = MakeTraceId();
         const auto sessionMutex = m_runtime.AcquireSessionMutex(sessionKey);
-        std::lock_guard<std::mutex> sessionGuard(*sessionMutex);
+        std::unique_lock<std::mutex> sessionGuard(*sessionMutex);
         Session& session = m_runtime.AcquireSession(sessionKey);
 
         // 首次见到该会话时从存储恢复历史，保证重启后上下文不丢
@@ -238,7 +238,6 @@ namespace sesame
         if (decision.shouldWake && !m_config.dryRun &&
             (!bodyText.empty() || !imageUrls.empty() || event.HasImageContent()))
         {
-            discardQueuedMessages = true;
             history = SessionHistoryBuilder::Build(session, m_config.historyInjectTurns,
                 [&](const std::string& text) { return formatter.Format(text); },
                 event.GetSelfNumber());
@@ -276,7 +275,6 @@ namespace sesame
             return;
         }
 
-        discardQueuedMessages = true;
         ToolContext context(target, event.GetMessageId());
         context.SetSenderNumber(event.GetSenderNumber());
         context.SetSenderName(event.GetSenderName());
@@ -316,6 +314,7 @@ namespace sesame
             "群里可能有几个人在互相聊，那些话不一定是对你说的；"
             "判断该不该接话、该接哪句，看是不是在问你、提到你，或者你有真东西可补。";
 
+        sessionGuard.unlock();
         const AgentResult result =
             m_agentLoop.Run(context, promptForTurn, history, modelInput);
 
@@ -344,9 +343,11 @@ namespace sesame
 
         if (delivered)
         {
-            session.NoteAssistantReply(result.finalText);
+            std::lock_guard<std::mutex> guard(*sessionMutex);
+            Session& completedSession = m_runtime.AcquireSession(sessionKey);
+            completedSession.NoteAssistantReply(result.finalText);
             const auto sentAt = static_cast<std::int64_t>(std::time(nullptr));
-            session.AppendTurn(ConversationTurn(
+            completedSession.AppendTurn(ConversationTurn(
                 ConversationTurn::Speaker::Assistant, result.finalText,
                 sentAt, sentMessageId));
             PersistTurn(m_store, sessionKey, "assistant", result.finalText, sentAt, sentMessageId);

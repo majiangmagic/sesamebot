@@ -17,7 +17,8 @@ namespace sesame
           m_state(TransportState::Stopped),
           m_echoCounter(0),
           m_reading(false),
-          m_dispatching(false)
+          m_eventQueue(std::make_unique<InboundEventQueue>(
+              m_config.messageWorkerCount, m_logger))
     {
     }
 
@@ -110,20 +111,27 @@ namespace sesame
             m_connectedAccounts.push_back(m_client->GetRemoteDescription());
         }
 
+        m_eventQueue->Start([this](const InboundEvent& event) {
+            EventHandler handler;
+            {
+                std::lock_guard<std::mutex> guard(m_stateMutex);
+                handler = m_eventHandler;
+            }
+            if (handler)
+            {
+                handler(event);
+            }
+        });
+
         m_reading = true;
         m_readThread = std::thread(&OneBotClientTransport::ReadLoop, this);
-
-        m_dispatching = true;
-        m_dispatchThreads.reserve(m_config.messageWorkerCount);
-        for (std::size_t index = 0; index < m_config.messageWorkerCount; ++index)
-        {
-            m_dispatchThreads.emplace_back(&OneBotClientTransport::DispatchLoop, this);
-        }
         return true;
     }
 
     void OneBotClientTransport::Stop()
     {
+        m_eventQueue->Stop();
+
         if (m_reading.exchange(false))
         {
             if (m_readThread.joinable())
@@ -132,29 +140,10 @@ namespace sesame
             }
         }
 
-        if (m_dispatching.exchange(false))
-        {
-            m_queueCondition.notify_all();
-            for (std::thread& worker : m_dispatchThreads)
-            {
-                if (worker.joinable())
-                {
-                    worker.join();
-                }
-            }
-            m_dispatchThreads.clear();
-        }
-
         if (m_client)
         {
             m_client->Close();
             m_client.reset();
-        }
-
-        {
-            std::lock_guard<std::mutex> guard(m_queueMutex);
-            m_eventQueue.clear();
-            m_activeSessions.clear();
         }
 
         {
@@ -265,92 +254,6 @@ namespace sesame
         }
     }
 
-    void OneBotClientTransport::DispatchLoop()
-    {
-        while (true)
-        {
-            InboundEvent event;
-            std::string sessionKey;
-
-            {
-                std::unique_lock<std::mutex> lock(m_queueMutex);
-                m_queueCondition.wait(lock, [this]() {
-                    return !m_dispatching.load() ||
-                        std::any_of(m_eventQueue.begin(), m_eventQueue.end(), [this](const InboundEvent& queued) {
-                            return m_activeSessions.find(queued.GetTarget().ToSessionId()) ==
-                                   m_activeSessions.end();
-                        });
-                });
-
-                if (!m_dispatching.load())
-                {
-                    return;
-                }
-
-                const auto ready = std::find_if(m_eventQueue.begin(), m_eventQueue.end(),
-                    [this](const InboundEvent& queued) {
-                        return m_activeSessions.find(queued.GetTarget().ToSessionId()) ==
-                               m_activeSessions.end();
-                    });
-                if (ready == m_eventQueue.end())
-                {
-                    continue;
-                }
-                event = std::move(*ready);
-                sessionKey = event.GetTarget().ToSessionId();
-                m_eventQueue.erase(ready);
-                m_activeSessions.insert(sessionKey);
-            }
-
-            EventHandler handler;
-            {
-                std::lock_guard<std::mutex> guard(m_stateMutex);
-                handler = m_eventHandler;
-            }
-
-            bool discardQueuedMessages = false;
-            if (handler)
-            {
-                try
-                {
-                    handler(event, discardQueuedMessages);
-                }
-                catch (const std::exception& error)
-                {
-                    if (m_logger)
-                    {
-                        m_logger->Write(LogLevel::Error, "onebot",
-                                        std::string("event handler threw: ") + error.what());
-                    }
-                }
-                catch (...)
-                {
-                    if (m_logger)
-                    {
-                        m_logger->Write(LogLevel::Error, "onebot",
-                                        "event handler threw unknown exception");
-                    }
-                }
-            }
-
-            std::size_t discarded = 0;
-            {
-                std::lock_guard<std::mutex> guard(m_queueMutex);
-                if (discardQueuedMessages)
-                {
-                    discarded = DiscardQueuedMessages(m_eventQueue);
-                }
-                m_activeSessions.erase(sessionKey);
-            }
-            m_queueCondition.notify_all();
-            if (m_logger && discarded > 0)
-            {
-                m_logger->Write(LogLevel::Info, "onebot",
-                                "discarded queued messages=" + std::to_string(discarded));
-            }
-        }
-    }
-
     void OneBotClientTransport::HandleText(const std::string& text)
     {
         if (OneBotProtocol::IsActionResponse(text))
@@ -396,11 +299,6 @@ namespace sesame
             return;
         }
 
-        InboundEvent queued = event;
-        {
-            std::lock_guard<std::mutex> guard(m_queueMutex);
-            m_eventQueue.push_back(std::move(queued));
-        }
-        m_queueCondition.notify_one();
+        m_eventQueue->Enqueue(event);
     }
 }

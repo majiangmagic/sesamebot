@@ -32,7 +32,7 @@ namespace sesame
                               const std::string& systemPrompt, FetchMessage fetchMessage,
                               MessageContext::FetchForward fetchForward, TurnObserver observeTurn);
 
-        void Handle(const InboundEvent& event, bool& discardQueuedMessages);
+        void Handle(const InboundEvent& event);
 
     private:
         const RuntimeConfig& m_config;

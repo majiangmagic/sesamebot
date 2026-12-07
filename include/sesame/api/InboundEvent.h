@@ -171,6 +171,6 @@ namespace sesame
         bool m_hasImageContent = false;
     };
 
-    // 逐条处理入站事件。实际进入回复流程时，处理器可标记本轮结束后丢弃积压消息。
-    using EventHandler = std::function<void(const InboundEvent&, bool& discardQueuedMessages)>;
+    // 处理归一化的入站事件。消息来源可并发调用处理器。
+    using EventHandler = std::function<void(const InboundEvent&)>;
 }

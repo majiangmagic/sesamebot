@@ -2,13 +2,10 @@
 
 #include <atomic>
 #include <condition_variable>
-#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
-#include <unordered_set>
 #include <vector>
 
 #include "sesame/api/OneBotTypes.h"
@@ -19,6 +16,8 @@
 
 namespace sesame
 {
+    class InboundEventQueue;
+
     // OneBot v11 传输实现，负责协议端连接、事件解析与动作调用
     class OneBotTransport final : public IOneBotTransport
     {
@@ -57,9 +56,6 @@ namespace sesame
         // 处理入站事件，解析后投递到分发队列
         void HandleEvent(const std::string& text);
 
-        // 分发工作线程主循环，同一会话串行消费，不同会话可并发
-        void DispatchLoop();
-
         // 生成下一个回显标识
         std::string NextEcho();
 
@@ -96,22 +92,7 @@ namespace sesame
         // 回显自增序号
         std::atomic<std::uint64_t> m_echoCounter;
 
-        // 待分发的入站事件队列，保证网络线程不被业务阻塞
-        std::deque<InboundEvent> m_eventQueue;
-
-        // 当前正在处理的会话，防止同一会话的消息乱序并发
-        std::unordered_set<std::string> m_activeSessions;
-
-        // 保护事件队列的互斥量
-        std::mutex m_queueMutex;
-
-        // 队列变化或会话释放时唤醒工作线程
-        std::condition_variable m_queueCondition;
-
-        // 事件分发工作线程
-        std::vector<std::thread> m_dispatchThreads;
-
-        // 分发线程是否继续运行
-        std::atomic<bool> m_dispatching;
+        // 每个会话独立限流和排队
+        std::unique_ptr<InboundEventQueue> m_eventQueue;
     };
 }
