@@ -95,6 +95,11 @@ namespace sesame
         {
             try
             {
+                std::unique_lock<std::mutex> toolLock(m_nonParallelToolMutex, std::defer_lock);
+                if (!tool->IsParallelSafe())
+                {
+                    toolLock.lock();
+                }
                 result = tool->Execute(context, call.GetArgumentsJson());
             }
             catch (const std::exception& error)

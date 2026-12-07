@@ -2,9 +2,9 @@
 # 做法：连接协议端口注入消息，收集机器人发出的动作与内容，再检查插件落盘数据。
 param(
     [string]$Uri = 'ws://127.0.0.1:6198/ws',
-    [long]$SelfId = 1000000301,
-    [long]$GroupId = 1000000101,
-    [long]$UserId = 1000000201,
+    [long]$SelfId = 3225109853,
+    [long]$GroupId = 1023401706,
+    [long]$UserId = 2835772459,
     [string]$MemoryFile = 'data\memory\memory.jsonl'
 )
 
@@ -120,7 +120,7 @@ Write-Output "REPLY2: $($script:replies -join ' | ')"
 
 # 3) 记忆写入
 $script:replies = @()
-Send-Json -Json (New-Event -MessageId 7003 -Segments (At-Text '记住 示例群友甲最爱吃辣 无辣不欢') -Raw '记住 示例群友甲最爱吃辣')
+Send-Json -Json (New-Event -MessageId 7003 -Segments (At-Text '记住 麻酱最爱吃辣 无辣不欢') -Raw '记住 麻酱最爱吃辣')
 Write-Output 'SENT 3: memory write'
 Pump -Seconds 12
 Write-Output "REPLY3: $($script:replies -join ' | ')"

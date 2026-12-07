@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "sesame/contract/IHttpClient.h"
-#include "sesame/api/OneBotTypes.h"
+#include "sesame/api/InboundEvent.h"
 #include "sesame/core/IScheduler.h"
 #include "sesame/logging/Logger.h"
 #include "sesame/tools/ITool.h"

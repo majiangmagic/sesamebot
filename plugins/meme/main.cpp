@@ -21,6 +21,8 @@
 #include <bcrypt.h>
 #include <nlohmann/json.hpp>
 
+#include "sesame/config/ConfigFiles.h"
+#include "sesame/config/ConfigManager.h"
 #include "sesame/plugin/PluginAbi.h"
 #include "Preview.h"
 
@@ -244,13 +246,11 @@ namespace
     class MemeLibrary
     {
     public:
-        explicit MemeLibrary(sesame::IBotContext& context) : m_context(context)
+        explicit MemeLibrary(sesame::IBotContext& context)
+            : m_context(context),
+              m_config(sesame::LoadPluginConfig("meme", "astrbot_plugin_sesame_meme_config.json")),
+              m_masterIds(sesame::ConfigManager().Load().masterIds)
         {
-            m_config = ReadJson("config/meme.json");
-            if (!m_config.is_object())
-            {
-                m_config = ReadJson("config/legacy/astrbot_plugin_sesame_meme_config.json");
-            }
             m_spacing = std::chrono::seconds(std::max(0, Get(m_config, "cooldown_seconds", 90)));
             m_maxPerReply = std::max(1, Get(m_config, "max_per_reply", 1));
             m_minScore = Get(m_config, "min_score", 0.35);
@@ -509,9 +509,9 @@ namespace
             if (m_spacing.count() > 0) m_lastHint[session] = now;
 
             std::string master;
-            if (const char* configured = std::getenv("SESAME_MASTER_IDS"))
+            if (!m_masterIds.empty())
             {
-                std::istringstream ids(configured);
+                std::istringstream ids(m_masterIds);
                 for (std::string id; std::getline(ids, id, ',');)
                 {
                     id = Trim(id);
@@ -702,9 +702,11 @@ namespace
         {
             if (!m_indexValid) return;
             fs::path packs;
-            if (const wchar_t* configured = _wgetenv(L"SESAME_MEME_LEGACY_PACKS"))
+            const auto configured = Get(m_config, "legacy_packs", sesame::ConfigManager::ReadEnvironment(
+                "SESAME_MEME_LEGACY_PACKS", ""));
+            if (!configured.empty())
             {
-                packs = configured;
+                packs = fs::u8path(configured);
             }
             else
             {
@@ -883,6 +885,7 @@ namespace
         sesame::IBotContext& m_context;
         const fs::path m_root = "memes";
         Json m_config;
+        std::string m_masterIds;
         bool m_indexValid = true;
         std::chrono::seconds m_spacing{90};
         int m_maxPerReply = 1;

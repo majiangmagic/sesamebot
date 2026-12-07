@@ -157,7 +157,7 @@ onMounted(reload)
               <button class="danger" @click="removeProvider(editor.id)" :disabled="busy">移除提供商</button>
             </div>
           </template>
-          <small v-else>从 .env 读取。</small>
+          <small v-else>沿用框架配置，密钥从环境变量读取。</small>
         </div>
       </div>
     </section>

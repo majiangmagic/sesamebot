@@ -12,7 +12,7 @@
 
 #include "sesame/plugin/PluginAbi.h"
 #include "sesame/llm/ModelProviders.h"
-#include "sesame/transport/Sha1Base64.h"
+#include "sesame/transport/platform/Sha1Base64.h"
 
 namespace sesame
 {
@@ -667,8 +667,8 @@ namespace sesame
 
     bool PluginHost::LoadPlugin(const std::string& path)
     {
-        const std::wstring widePath(path.begin(), path.end());
-        const HMODULE module = LoadLibraryW(widePath.c_str());
+        const auto pluginPath = std::filesystem::u8path(path);
+        const HMODULE module = LoadLibraryW(pluginPath.c_str());
         if (module == nullptr)
         {
             if (m_logger)
@@ -716,7 +716,8 @@ namespace sesame
         std::size_t loadedCount = 0;
 
         std::error_code code;
-        if (!std::filesystem::is_directory(directory, code))
+        const auto pluginDirectory = std::filesystem::u8path(directory);
+        if (!std::filesystem::is_directory(pluginDirectory, code))
         {
             if (m_logger)
             {
@@ -726,7 +727,7 @@ namespace sesame
             return 0;
         }
 
-        for (const auto& entry : std::filesystem::directory_iterator(directory, code))
+        for (const auto& entry : std::filesystem::directory_iterator(pluginDirectory, code))
         {
             if (!entry.is_regular_file())
             {
@@ -736,7 +737,7 @@ namespace sesame
             {
                 continue;
             }
-            if (LoadPlugin(entry.path().string()))
+            if (LoadPlugin(entry.path().u8string()))
             {
                 ++loadedCount;
             }

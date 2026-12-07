@@ -4,8 +4,6 @@
 #include <charconv>
 #include <utility>
 
-#include "sesame/transport/OneBotProtocol.h"
-
 namespace
 {
     const std::string kQuote = "[引用:";
@@ -152,24 +150,31 @@ namespace sesame
             return "[聊天记录:" + id + "] [更深的转发略]";
         }
 
+        constexpr std::size_t outerLimit = 5;
+        constexpr std::size_t nestedLimit = 3;
+
         const auto stored = m_forwards.try_emplace(id);
         if (stored.second)
         {
-            stored.first->second = m_fetchForward(id);
+            stored.first->second = m_fetchForward(id, outerLimit);
         }
-        std::size_t count = 0;
-        std::vector<ForwardMessage> messages;
-        if (!OneBotProtocol::ParseForwardMessages(stored.first->second, depth == 1 ? 5 : 3,
-                                                  count, messages))
+        const auto& forward = stored.first->second;
+        if (!forward)
         {
             return {};
         }
 
-        std::string output = "[聊天记录: " + std::to_string(count) + "条]";
-        for (const auto& message : messages)
+        std::string output = "[聊天记录: " + std::to_string(forward->total) + "条]";
+        const auto limit = std::min(forward->messages.size(), depth == 1 ? outerLimit : nestedLimit);
+        for (std::size_t index = 0; index < limit; ++index)
         {
-            output += "\n  · " + std::to_string(message.sender) + ": ";
-            AppendIndented(output, Expand(message.text, depth + 1, 1, true, true));
+            const auto& message = forward->messages[index];
+            if (!message)
+            {
+                continue;
+            }
+            output += "\n  · " + std::to_string(message->sender) + ": ";
+            AppendIndented(output, Expand(message->text, depth + 1, 1, true, true));
         }
         return output;
     }

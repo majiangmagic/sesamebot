@@ -11,7 +11,7 @@
 #include <gdiplus.h>
 #include <shlwapi.h>
 
-#include "sesame/transport/Sha1Base64.h"
+#include "sesame/transport/platform/Sha1Base64.h"
 
 namespace sesame
 {

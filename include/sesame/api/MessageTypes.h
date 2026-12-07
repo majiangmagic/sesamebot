@@ -5,7 +5,7 @@
 
 namespace sesame
 {
-    // 消息段的类型枚举，与 OneBot v11 常用段类型对齐
+    // 适配器对消息段使用的通用类型
     enum class SegmentKind
     {
         // 纯文本
@@ -25,7 +25,9 @@ namespace sesame
         // 文件
         File,
         // 未知段类型，保留原始类型名
-        Unknown
+        Unknown,
+        // 提及会话内全体成员
+        MentionAll
     };
 
     // 一个消息段，包含类型与文本表示，复杂媒体只保留引用

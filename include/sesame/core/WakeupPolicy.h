@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "sesame/api/OneBotTypes.h"
+#include "sesame/api/InboundEvent.h"
 #include "sesame/core/BotMessageTracker.h"
 #include "sesame/core/ISemanticGate.h"
 #include "sesame/domain/Session.h"

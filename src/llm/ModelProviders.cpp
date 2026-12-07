@@ -100,7 +100,10 @@ namespace sesame
           m_settings(Defaults(config))
     {
         m_routing = Build(m_settings);
-        if (std::ifstream input(m_file, std::ios::binary); input)
+        // 已有部署首次保存前仍可读取原有加密配置。
+        const auto source = std::filesystem::exists(m_file) ? m_file :
+            std::filesystem::path("data/model-providers.json");
+        if (std::ifstream input(source, std::ios::binary); input)
         {
             try
             {
@@ -112,7 +115,7 @@ namespace sesame
             catch (const std::exception&)
             {
                 if (m_logger) m_logger->Write(LogLevel::Warn, "llm",
-                    "model provider configuration could not be loaded, using environment defaults");
+                    "model provider configuration could not be loaded, using framework defaults");
             }
         }
     }
@@ -128,7 +131,7 @@ namespace sesame
             bool custom = false;
         };
         std::map<std::string, Source> sources;
-        sources.emplace(LegacyChat, Source{"环境配置 · 对话", {m_config.llmModel}, m_config,
+        sources.emplace(LegacyChat, Source{"框架配置 · 对话", {m_config.llmModel}, m_config,
             DeepSeekClient::ResolveApiKey(m_config.llmApiKeyEnv)});
         if (!m_config.visionModel.empty())
         {
@@ -136,7 +139,7 @@ namespace sesame
             config.llmBaseUrl = m_config.visionBaseUrl;
             config.llmApiKeyEnv = m_config.visionApiKeyEnv;
             config.webSearchEnabled = false;
-            sources.emplace(LegacyVision, Source{"环境配置 · 视觉", {m_config.visionModel}, config,
+            sources.emplace(LegacyVision, Source{"框架配置 · 视觉", {m_config.visionModel}, config,
                 DeepSeekClient::ResolveApiKey(config.llmApiKeyEnv)});
         }
 
@@ -232,10 +235,10 @@ namespace sesame
                 {"models", Json::array({model})}, {"inherited", true},
                 {"keyConfigured", !DeepSeekClient::ResolveApiKey(keyEnv).empty()}});
         };
-        addEnvironment(LegacyChat, "环境配置 · 对话", m_config.llmBaseUrl,
+        addEnvironment(LegacyChat, "框架配置 · 对话", m_config.llmBaseUrl,
                        m_config.llmModel, m_config.llmApiKeyEnv);
         if (!m_config.visionModel.empty())
-            addEnvironment(LegacyVision, "环境配置 · 视觉", m_config.visionBaseUrl,
+            addEnvironment(LegacyVision, "框架配置 · 视觉", m_config.visionBaseUrl,
                            m_config.visionModel, m_config.visionApiKeyEnv);
         const auto syncEnvironmentModel = [&](Json& choice) {
             if (choice.is_null()) return;

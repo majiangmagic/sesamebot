@@ -1,4 +1,4 @@
-#include "sesame/transport/OneBotProtocol.h"
+#include "sesame/transport/onebot/OneBotProtocol.h"
 
 #include <algorithm>
 #include <string>
@@ -97,21 +97,23 @@ namespace sesame
         }
 
         // 从消息段数组提取纯文本、@机器人与引用编号
-        void ExtractSegments(const std::string& messageArrayJson,
+        void ExtractSegments(const nlohmann::json& segments,
                              std::int64_t selfNumber,
                              InboundEvent& event)
         {
             std::string text;
             std::string rich;
 
+            Message message;
+            static const std::unordered_map<std::string, SegmentKind> kinds = {
+                {"text", SegmentKind::Text}, {"image", SegmentKind::Image},
+                {"face", SegmentKind::Face}, {"record", SegmentKind::Record},
+                {"video", SegmentKind::Video}, {"file", SegmentKind::File},
+                {"reply", SegmentKind::Reply}
+            };
+
             try
             {
-                const nlohmann::json segments = nlohmann::json::parse(messageArrayJson);
-                if (!segments.is_array())
-                {
-                    return;
-                }
-
                 for (const auto& segment : segments)
                 {
                     const std::string type = ReadString(segment, "type");
@@ -121,6 +123,13 @@ namespace sesame
                         continue;
                     }
                     const nlohmann::json& data = *dataIterator;
+
+                    if (type != "at")
+                    {
+                        const auto kind = kinds.find(type);
+                        message.Append({kind == kinds.end() ? SegmentKind::Unknown : kind->second,
+                                        ReadString(data, "text")});
+                    }
 
                     if (type == "text")
                     {
@@ -132,6 +141,14 @@ namespace sesame
                     {
                         // @全体成员不算提及机器人，只认精确的账号编号
                         const std::string qq = ReadStringOrInteger(data, "qq");
+                        if (qq == "all")
+                        {
+                            message.Append({SegmentKind::MentionAll, {}});
+                        }
+                        else if (!qq.empty())
+                        {
+                            message.Append({SegmentKind::Mention, qq});
+                        }
                         if (!qq.empty() && qq != "all")
                         {
                             try
@@ -313,6 +330,7 @@ namespace sesame
                 return;
             }
 
+            event.SetMessage(std::move(message));
             event.SetPlainText(text);
             event.SetRichText(rich);
         }
@@ -464,13 +482,12 @@ namespace sesame
         {
             // 撤回事件要解析出群号、被撤回的消息编号和操作人，
             // 否则没法把原文从缓存里找回来
-            InboundEvent notice(EventKind::Notice, text);
+            const std::string noticeType = ReadString(node, "notice_type");
+            const bool isRecall = noticeType == "group_recall" || noticeType == "friend_recall";
+            InboundEvent notice(isRecall ? EventKind::Recall : EventKind::Notice);
             try
             {
-                const nlohmann::json node = nlohmann::json::parse(text);
-                const std::string noticeType = ReadString(node, "notice_type");
 
-                notice.SetNoticeType(noticeType);
                 notice.SetMessageId(ReadInteger(node, "message_id"));
                 notice.SetTimestamp(ReadInteger(node, "time"));
 
@@ -498,19 +515,19 @@ namespace sesame
         }
         if (postType == "request")
         {
-            return InboundEvent(EventKind::Request, text);
+            return InboundEvent(EventKind::Request);
         }
         if (postType == "meta_event")
         {
-            return InboundEvent(EventKind::Meta, text);
+            return InboundEvent(EventKind::Meta);
         }
         if (postType != "message")
         {
-            return InboundEvent(EventKind::Unknown, text);
+            return InboundEvent(EventKind::Unknown);
         }
 
         const std::string messageType = ReadString(node, "message_type");
-        InboundEvent event(EventKind::Message, text);
+        InboundEvent event(EventKind::Message);
 
         // self_id 是机器人在协议端上的账号，用于识别 @ 与引用目标
         const std::int64_t selfNumber = ReadInteger(node, "self_id");
@@ -554,7 +571,7 @@ namespace sesame
         {
             if (messageIterator->is_array())
             {
-                ExtractSegments(messageIterator->dump(), selfNumber, event);
+                ExtractSegments(*messageIterator, selfNumber, event);
             }
             else if (messageIterator->is_string())
             {
@@ -570,13 +587,15 @@ namespace sesame
         const std::string& messageArrayJson)
     {
         InboundEvent event;
-        ExtractSegments(messageArrayJson, 0, event);
+        const auto segments = nlohmann::json::parse(messageArrayJson, nullptr, false);
+        if (segments.is_array())
+        {
+            ExtractSegments(segments, 0, event);
+        }
         return event;
     }
-    bool OneBotProtocol::ParseForwardMessages(const std::string& dataJson,
-                                              std::size_t maxEntries,
-                                              std::size_t& total,
-                                              std::vector<ForwardMessage>& messages)
+    std::optional<ContextForward> OneBotProtocol::ParseForwardMessages(
+        const std::string& dataJson, std::size_t maxEntries)
     {
         const auto node = nlohmann::json::parse(dataJson, nullptr, false);
         const auto list = node.is_array() ? &node :
@@ -584,12 +603,14 @@ namespace sesame
                 ? &node.at("messages") : nullptr);
         if (list == nullptr)
         {
-            return false;
+            return std::nullopt;
         }
 
-        total = list->size();
-        messages.clear();
-        for (std::size_t index = 0; index < std::min(total, maxEntries); ++index)
+        ContextForward forward;
+        forward.total = list->size();
+        const auto count = std::min(forward.total, maxEntries);
+        forward.messages.resize(count);
+        for (std::size_t index = 0; index < count; ++index)
         {
             const auto& entry = (*list)[index];
             if (!entry.is_object())
@@ -612,9 +633,9 @@ namespace sesame
             {
                 body = EscapeContextText(ReadString(entry, "content"));
             }
-            messages.push_back({number, std::move(body)});
+            forward.messages[index] = ContextQuote{number, std::move(body)};
         }
-        return true;
+        return forward;
     }
 
     std::string OneBotProtocol::EscapeContextText(std::string text)

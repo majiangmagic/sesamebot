@@ -13,6 +13,21 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
+# 为独立运行目录准备配置文件，保留用户已编辑的副本。
+foreach(config_file IN ITEMS
+    framework.json
+    plugins/memory.json
+    plugins/meme.json
+    plugins/voice_reply.json
+    plugins/watch_video.json
+    plugins/bili_feed.json
+)
+    set(runtime_config "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/config/${config_file}")
+    if(NOT EXISTS "${runtime_config}")
+        configure_file("config/${config_file}" "${runtime_config}" COPYONLY)
+    endif()
+endforeach()
+
 # MSVC 编译选项：按语言区分，C 文件只做最小编码设置
 if(MSVC)
     add_compile_options(
@@ -82,16 +97,29 @@ if(MSVC)
     target_compile_options(sesame-sqlite PRIVATE /W0)
 endif()
 
-# 核心运行时静态库：领域模型、接口契约、配置、日志、传输层、模型层、工具层、插件层
+# 框架和插件共用的配置静态库
+add_library(sesame-config STATIC
+    src/config/ConfigFiles.cpp
+    src/config/ConfigManager.cpp
+    src/mcp/McpServerConfig.cpp
+)
+
+target_include_directories(sesame-config
+    PUBLIC "${SESAME_PUBLIC_INCLUDE}"
+    PRIVATE "${SESAME_THIRD_PARTY}"
+)
+
+# 核心运行时静态库：领域模型、接口契约、日志、传输层、模型层、工具层、插件层
 add_library(sesame-core STATIC
     src/api/BotTypes.cpp
+    src/api/InboundEvent.cpp
     src/api/MessageTypes.cpp
     src/api/OneBotTypes.cpp
-    src/config/ConfigManager.cpp
     src/config/PersonaProvider.cpp
     src/core/AgentLoop.cpp
     src/core/BotMessageTracker.cpp
     src/core/BotRuntime.cpp
+    src/core/InboundMessageHandler.cpp
     src/core/LlmSemanticGate.cpp
     src/core/MessageSender.cpp
     src/core/MessageContext.cpp
@@ -107,7 +135,6 @@ add_library(sesame-core STATIC
     src/logging/FileLogger.cpp
     src/media/ImageProcessor.cpp
     src/logging/Logger.cpp
-    src/mcp/McpServerConfig.cpp
     src/mcp/McpSession.cpp
     src/mcp/McpToolProvider.cpp
     src/net/HttpClient.cpp
@@ -119,21 +146,25 @@ add_library(sesame-core STATIC
     src/tools/WorkspaceTool.cpp
     src/tools/ToolRegistry.cpp
     src/tools/WebSearchTools.cpp
-    src/transport/OneBotClientTransport.cpp
-    src/transport/OneBotProtocol.cpp
-    src/transport/OneBotTransport.cpp
-    src/transport/Sha1Base64.cpp
-    src/transport/WebSocketClient.cpp
-    src/transport/WebSocketFrame.cpp
+    src/transport/onebot/OneBotClientTransport.cpp
+    src/transport/onebot/OneBotMessageLookup.cpp
+    src/transport/onebot/OneBotMessageSender.cpp
+    src/transport/onebot/OneBotProtocol.cpp
+    src/transport/onebot/OneBotTransport.cpp
+    src/transport/platform/Sha1Base64.cpp
+    src/transport/platform/WebSocketClient.cpp
+    src/transport/platform/WebSocketFrame.cpp
+    src/transport/platform/WebSocketServer.cpp
     src/webui/HttpServer.cpp
     src/webui/WebUiApi.cpp
-    src/transport/WebSocketServer.cpp
 )
 
 target_include_directories(sesame-core
     PUBLIC "${SESAME_PUBLIC_INCLUDE}"
     PRIVATE "${SESAME_THIRD_PARTY}"
 )
+
+target_link_libraries(sesame-core PUBLIC sesame-config)
 
 # 平台依赖：Winsock 用于 OneBot 传输，WinHTTP 用于模型调用，SQLite 用于持久化
 if(WIN32)
@@ -195,7 +226,7 @@ target_compile_definitions(sesame-plugin-meme PRIVATE SESAME_PLUGIN_EXPORTS)
 target_include_directories(sesame-plugin-meme PRIVATE
     "${SESAME_PUBLIC_INCLUDE}" "${SESAME_THIRD_PARTY}")
 
-target_link_libraries(sesame-plugin-meme PRIVATE bcrypt crypt32 gdiplus ole32 windowscodecs)
+target_link_libraries(sesame-plugin-meme PRIVATE sesame-config bcrypt crypt32 gdiplus ole32 windowscodecs)
 
 set_target_properties(sesame-plugin-meme PROPERTIES
     OUTPUT_NAME "sesame_plugin_meme"
@@ -212,7 +243,7 @@ target_compile_definitions(sesame-plugin-bili-feed PRIVATE SESAME_PLUGIN_EXPORTS
 target_include_directories(sesame-plugin-bili-feed PRIVATE
     "${SESAME_PUBLIC_INCLUDE}" "${SESAME_THIRD_PARTY}")
 
-target_link_libraries(sesame-plugin-bili-feed PRIVATE gdiplus shlwapi)
+target_link_libraries(sesame-plugin-bili-feed PRIVATE sesame-config gdiplus shlwapi)
 
 set_target_properties(sesame-plugin-bili-feed PROPERTIES
     OUTPUT_NAME "sesame_plugin_bili_feed"
@@ -228,6 +259,8 @@ target_compile_definitions(sesame-plugin-voice-reply PRIVATE SESAME_PLUGIN_EXPOR
 
 target_include_directories(sesame-plugin-voice-reply PRIVATE
     "${SESAME_PUBLIC_INCLUDE}" "${SESAME_THIRD_PARTY}")
+
+target_link_libraries(sesame-plugin-voice-reply PRIVATE sesame-config)
 
 set_target_properties(sesame-plugin-voice-reply PROPERTIES
     OUTPUT_NAME "sesame_plugin_voice_reply"
@@ -261,7 +294,7 @@ target_compile_definitions(sesame-plugin-watch-video PRIVATE SESAME_PLUGIN_EXPOR
 target_include_directories(sesame-plugin-watch-video PRIVATE
     "${SESAME_PUBLIC_INCLUDE}" "${SESAME_THIRD_PARTY}")
 
-target_link_libraries(sesame-plugin-watch-video PRIVATE gdiplus crypt32)
+target_link_libraries(sesame-plugin-watch-video PRIVATE sesame-config gdiplus crypt32)
 
 set_target_properties(sesame-plugin-watch-video PROPERTIES
     OUTPUT_NAME "sesame_plugin_watch_video"

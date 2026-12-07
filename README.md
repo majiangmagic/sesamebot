@@ -34,9 +34,9 @@
 
 会话工作区保存在启动目录的 `data/workspaces/group/<群号>` 或 `data/workspaces/private/<QQ号>`。模型通过 `workspace_list`、`workspace_read` 和 `workspace_write` 使用相对路径列目录、读取和保存 UTF-8 文本。视频 MCP 下载会由宿主按当前会话指定工作区作为直接输出目录，群广播使用下载工具返回的绝对路径。
 
-`bili_feed()` 通过 MCP 刷新一次 B 站首页推荐，按推荐顺序去重并取前 18 条，补简介和封面后过滤最近 30 天看过的视频。全部看过时保留原列表。返回编号清单和每张 3×3 的封面图。MCP 未注册、登录失效或没有可用推荐时返回失败。详情和封面请求使用 Netscape Cookie 文件，路径可通过 `SESAME_BILI_COOKIES_PATH` 设置，也可沿用 `config/legacy/astrbot_plugin_sesame_bili_feed_config.json` 的 `cookies_path`。
+`bili_feed()` 通过 MCP 刷新一次 B 站首页推荐，按推荐顺序去重并取前 18 条，补简介和封面后过滤最近 30 天看过的视频。全部看过时保留原列表。返回编号清单和每张 3×3 的封面图。MCP 未注册、登录失效或没有可用推荐时返回失败。详情和封面请求使用 Netscape Cookie 文件，在 `config/plugins/bili_feed.json` 的 `cookies_path` 填写文件路径。
 
-`watch_video` 接受本地文件或 HTTP(S) 视频直链，按场景变化抽帧，画面变化少时等间隔抽样。优先返回内嵌软字幕，无软字幕时附画面底部的字幕带拼图。图片估算超过预算时返回 `need_approval`，主人或管理员可直接观看。两项默认配置为 `max_frames=45` 和 `token_budget=8000`，会沿用 `config/legacy/astrbot_plugin_sesame_watch_video_config.json` 中的值。FFmpeg 工具可通过 PATH、`SESAME_FFMPEG_PATH` 和 `SESAME_FFPROBE_PATH` 配置。
+`watch_video` 接受本地文件或 HTTP(S) 视频直链，按场景变化抽帧，画面变化少时等间隔抽样。优先返回内嵌软字幕，无软字幕时附画面底部的字幕带拼图。图片估算超过预算时返回 `need_approval`，主人或管理员可直接观看。在 `config/plugins/watch_video.json` 中配置抽帧上限 `max_frames`（默认 45）、图片预算 `token_budget`（默认 8000）和 FFmpeg 工具路径。
 
 `video_snapshot` 一次最多取四张，返回图片和本地文件路径。截图保存在 `data/watch_video`。用户要求发到当前 QQ 群时，传 `send_to_group=true`，工具会通过群广播发送截图，并返回 `sent_to_group`。
 
@@ -48,22 +48,22 @@ MCP 客户端按配置启动服务器子进程，经 stdio 完成 JSON-RPC 握�
 
 插件也能调这些工具：`IBotContext::CallTool(name, args, content, failure)`（插件 ABI v2）按名字查同一张工具表并把结果取回来，`bili_feed` 就是靠它拿 `bili_get_feed` 的推荐流、`memory_recent_videos` 的已看列表。嵌套调用使用空的 `ToolContext`，只适合取数据类工具。
 
-MCP 配置为一个 JSON 数组。按本机安装位置填写命令和目录。要启用视频直下会话工作区，所用的 yt-dlp MCP 必须在 `ytdlp_download_video` 工具中声明字符串参数 `outputDir` 并据此设置下载目录。MCP 服务需自行安装。
+在 `config/framework.json` 的 `mcp_servers` 中填写服务器数组。
 
-```powershell
-$env:SESAME_MCP_SERVERS = @'
-[
+```json
+{
+  "mcp_servers": [
   {
     "name": "bili",
-    "command": "\"C:\\local-mcp\\polylens-bilibili-mcp\\.venv\\Scripts\\python.exe\" -m polylens_bilibili --transport stdio",
-    "cwd": "C:\\local-mcp\\polylens-bilibili-mcp",
+    "command": "\"D:\\qbot\\mcp\\polylens-bilibili-mcp\\.venv\\Scripts\\python.exe\" -m polylens_bilibili --transport stdio",
+    "cwd": "D:\\qbot\\mcp\\polylens-bilibili-mcp",
     "prefix": "bili_",
     "skip": ["get_version", "logout", "start_qr_login", "complete_qr_login"]
   },
   {
     "name": "ytdlp",
-    "command": "\"C:\\Program Files\\nodejs\\node.exe\" \"C:\\local-mcp\\yt-dlp\\node_modules\\@kevinwatt\\yt-dlp-mcp\\lib\\index.mjs\"",
-    "cwd": "C:\\local-mcp\\yt-dlp",
+    "command": "\"C:\\Program Files\\nodejs\\node.exe\" \"D:\\sesamebot\\mcp\\yt-dlp\\node_modules\\@kevinwatt\\yt-dlp-mcp\\lib\\index.mjs\"",
+    "cwd": "D:\\sesamebot\\mcp\\yt-dlp",
     "prefix": "yt_",
     "timeoutSeconds": 300,
     "hostArguments": {
@@ -72,8 +72,8 @@ $env:SESAME_MCP_SERVERS = @'
       }
     }
   }
-]
-'@
+  ]
+}
 ```
 
 字段：`name`（日志与默认前缀）、`command`（命令行，原样交给 `CreateProcessW`）、`cwd`、`prefix`（不给就用 `name_`）、`skip`（不注册的远端工具名）、`timeoutSeconds`（默认 120）、`enabled`（`false` 保留配置但不启动）。
@@ -100,52 +100,48 @@ $env:SESAME_MCP_SERVERS = @'
 
 ## 构建
 
+本机约定将开发版构建到 `D:\sesamebot\sesamebot\build`，运行中的发行版位于 `D:\sesamebot\sesamebot-release`。在源码目录执行以下命令。
+
 ```powershell
-.\scripts\build.ps1            # 增量构建
-.\scripts\build.ps1 -Clean     # 全量重建
+.\scripts\build.ps1 -BuildDirectory 'D:\sesamebot\sesamebot\build'
+.\scripts\build.ps1 -BuildDirectory 'D:\sesamebot\sesamebot\build' -Clean
 ```
 
-产物：
+`-BuildDirectory` 是必填参数。相对路径以执行命令时的 PowerShell 工作目录为基准。`-Clean` 执行全量重建。主程序、插件和前端位于所选目录的 `bin` 子目录。发行版需要单独部署。
+
+在 `config/framework.json` 中设置 `message_worker_count` 控制同时处理的入站消息数，范围为 1 到 32，默认 4。不同会话可并行处理，同一会话按收到顺序处理。
+
+以上示例生成以下产物。
 
 ```
-build\bin\sesamebot.exe              主程序
-build\bin\sesame-tests.exe           离线单元测试
-build\bin\plugins\*.dll              插件
-build\bin\ui                        控制台静态文件
+D:\sesamebot\sesamebot\build\bin\sesamebot.exe      主程序
+D:\sesamebot\sesamebot\build\bin\sesame-tests.exe   离线单元测试
+D:\sesamebot\sesamebot\build\bin\plugins\*.dll      插件
+D:\sesamebot\sesamebot\build\bin\ui                控制台静态文件
 ```
 
 > 构建脚本会设置必要的前置条件。**不要直接用裸 cmake 命令构建**，也不要复用别人的 build 目录：MSVC 的 `/showIncludes` 输出本地化后，若依赖前缀与实际不一致，头文件依赖会丢失，导致修改头文件不重编包含它的源文件，进而出现类大小不一致的栈越界崩溃。
 
 ## 运行
 
-在仓库根目录运行 `$env:SESAME_CONSOLE_ENV_FILE = Join-Path $PWD '.env'`，再运行 `node .\ui\console.mjs --open` 打开 SesameBot 控制台。控制台默认监听 `127.0.0.1:5100`，可从运行总览启动、停止和重启机器人。控制台在重启期间继续显示启动和连接进度，并从日志文件读取日志。C++ 接口端口默认为 `5098`。前端代码放在 `ui/`，可在该目录执行 `npm run dev` 预览页面。
+从项目外层双击 `start.bat` 可打开 SesameBot 控制台。控制台默认监听 `127.0.0.1:5100`，可从运行总览启动、停止和重启机器人。控制台在重启期间继续显示启动和连接进度，并从日志文件读取日志。C++ 接口端口默认为 `5098`。前端代码放在 `ui/`，可在该目录执行 `npm run dev` 预览页面。
 
 Windows 版控制台使用 WebView2 打开无标题栏窗口。拖动顶部窄边可移动窗口，双击可切换最大化，从边缘可调整大小。若 WebView2 窗口无法初始化，启动器会用浏览器打开控制台。
 
-在「模型提供商」中可以添加 OpenAI 兼容服务，同一服务可填写多个模型 ID。选择默认对话模型、默认视觉模型和插件覆盖后，保存即可应用到后续请求。已有 `.env` 对话和视觉配置可以继续选用。插件的文本调用默认选对话模型，图片默认选视觉模型。配置保存在运行目录的 `data/model-providers.json`，新增提供商的密钥由当前 Windows 用户加密。切换模型时，向量化、语音和 DeepSeek 专用联网工具继续使用各自的配置。
+在「模型提供商」中可以添加 OpenAI 兼容服务，同一服务可填写多个模型 ID。选择默认对话模型、默认视觉模型和插件覆盖后，保存即可应用到后续请求。插件的文本调用默认选对话模型，图片默认选视觉模型。控制台将设置保存到 `config/model-providers.json`，提供商密钥由当前 Windows 用户加密。已有的 `data/model-providers.json` 在首次保存前仍可读取。向量化、语音和 DeepSeek 专用联网工具使用各自的配置。
 
-```powershell
-# 必需：模型密钥只从环境变量读取，不落盘
-$env:DEEPSEEK_API_KEY = 'sk-...'
+### 配置
 
-# 常用配置（全部可选，括号内为默认值）
-$env:SESAME_LISTEN_HOST = '127.0.0.1'      # 监听地址
-$env:SESAME_LISTEN_PORT = '6199'           # 监听端口，协议端反连此端口
-$env:SESAME_LLM_MODEL = 'deepseek-flash'   # 模型名
-$env:SESAME_WAKE_WORDS = '大肥鱼,肥鱼,ds'  # 唤醒词，逗号分隔
-$env:SESAME_PLUGIN_DIRECTORY = 'plugins'   # 插件目录
-$env:SESAME_PERSONA_PATH = 'config/persona.txt'
-$env:SESAME_LOG_LEVEL = 'Info'             # Trace/Debug/Info/Warn/Error
+框架和插件配置统一放在项目内的 `config/`，文件使用 UTF-8 JSON。
 
-.\build\bin\sesamebot.exe
-```
+- `framework.json` 管理唤醒词、续聊、权限、OneBot 接入、模型默认值、日志、MCP 和控制台设置。修改唤醒词时直接编辑 `wake_words` 数组。QQ 号和群号用字符串填写。
+- `plugins/` 下按插件名存放已支持的参数，包括长期记忆 `memory`、表情包 `meme`、语音回复 `voice_reply`、视频 `watch_video` 和 B 站推荐 `bili_feed`。
+- 已填写的 JSON 字段优先。省略字段或填 `null` 会沿用原有的环境变量、插件旧配置或内置默认值。`false`、`0` 和空数组可用于接受这些值的字段。例如将 `wake_words` 设为 `[]` 可以清空唤醒词。
+- DeepSeek 和 MiniMax 密钥可继续通过 `DEEPSEEK_API_KEY` 和 `MINIMAX_API_KEY` 提供。B 站 Cookie 内容保存在原文件中，JSON 只填写路径。
 
-首次运行前把人设文件准备好：
+修改后重启机器人生效。修改 `console_port` 需要重启控制台。受控启动会启用 C++ 的本地 HTTP 接口供控制台查询。现有插件的相对资源路径仍以运行工作目录为基准。
 
-```powershell
-Copy-Item config\persona.example.txt config\persona.txt
-# 然后编辑 config\persona.txt
-```
+常规 `build/bin/sesamebot.exe` 优先读取项目的配置。独立运行目录使用可执行文件旁的 `config/`，构建时会补齐缺失的初始 JSON。需要指定其他目录时，启动前设置 `SESAME_CONFIG_DIRECTORY`，可使用绝对路径。模型提供商配置由控制台保存，不会被构建脚本覆盖。
 
 ### 对接 snowluma
 

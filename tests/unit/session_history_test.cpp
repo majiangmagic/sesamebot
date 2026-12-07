@@ -42,7 +42,7 @@ namespace
     // 构造一个历史上限足够大的空会话
     sesame::Session MakeSession()
     {
-        return sesame::Session(sesame::SessionId("group:1000000102"), 200);
+        return sesame::Session(sesame::SessionId("group:628600424"), 200);
     }
 
     // 序列是否以 assistant 开头：模型端会因此直接判 400

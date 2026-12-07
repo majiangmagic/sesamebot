@@ -44,15 +44,15 @@ try {
     $event = @{
         post_type    = 'message'
         message_type = 'group'
-        group_id     = 1000000101
-        user_id      = 1000000201
-        self_id      = 1000000301
+        group_id     = 1023401706
+        user_id      = 2835772459
+        self_id      = 3225109853
         message_id   = 987654321
         message      = @(
-            @{ type = 'at'; data = @{ qq = '1000000301' } },
+            @{ type = 'at'; data = @{ qq = '3225109853' } },
             @{ type = 'text'; data = @{ text = " $Question" } }
         )
-        sender       = @{ user_id = 1000000201; nickname = 'tester' }
+        sender       = @{ user_id = 2835772459; nickname = 'tester' }
     } | ConvertTo-Json -Depth 6 -Compress
 
     $payload = [System.Text.Encoding]::UTF8.GetBytes($event)
@@ -128,7 +128,7 @@ else {
 }
 
 $checks = @(
-    @{ Name = 'wake on mention'; Pattern = 'wake group:1000000101 reason=mention' },
+    @{ Name = 'wake on mention'; Pattern = 'wake group:1023401706 reason=mention' },
     @{ Name = 'message received'; Pattern = 'text=' },
     @{ Name = 'tool executed'; Pattern = 'tool get_current_time ok=true' },
     @{ Name = 'agent finished'; Pattern = 'finished in \d+ step' },

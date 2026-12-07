@@ -1,7 +1,14 @@
 #include "sesame/config/ConfigManager.h"
 
 #include <cstdlib>
+#include <limits>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
+
+#include <nlohmann/json.hpp>
+
+#include "sesame/config/ConfigFiles.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -11,6 +18,107 @@ namespace sesame
 {
     namespace
     {
+        using Json = nlohmann::json;
+
+        template <typename T>
+        void ReadSetting(const Json& config, const char* key, T& value,
+                         std::uint64_t minimum = 0,
+                         std::uint64_t maximum = std::numeric_limits<std::uint64_t>::max())
+        {
+            const auto setting = config.find(key);
+            if (setting == config.end() || setting->is_null()) return;
+
+            if constexpr (std::is_same_v<T, std::string> || std::is_same_v<T, bool>)
+            {
+                if (setting->get_ptr<const T*>())
+                {
+                    value = setting->get<T>();
+                    return;
+                }
+            }
+            else if (setting->is_number_unsigned() ||
+                     (setting->is_number_integer() && setting->get<std::int64_t>() >= 0))
+            {
+                const auto number = setting->get<std::uint64_t>();
+                if (number >= minimum && number <= maximum &&
+                    number <= std::numeric_limits<T>::max())
+                {
+                    value = static_cast<T>(number);
+                    return;
+                }
+            }
+            throw std::invalid_argument(std::string("Invalid field '") + key + "'");
+        }
+
+        void ReadList(const Json& config, const char* key, std::string& value)
+        {
+            const auto setting = config.find(key);
+            if (setting == config.end() || setting->is_null()) return;
+            if (setting->is_string())
+            {
+                value = setting->get<std::string>();
+                return;
+            }
+            if (!setting->is_array())
+                throw std::invalid_argument(std::string("Expected a string array in '") + key + "'");
+
+            value.clear();
+            for (const auto& entry : *setting)
+            {
+                if (!entry.is_string())
+                    throw std::invalid_argument(std::string("Expected string entries in '") + key + "'");
+                if (!value.empty()) value += ',';
+                value += entry.get_ref<const std::string&>();
+            }
+        }
+
+        void ApplyFrameworkConfig(const Json& json, RuntimeConfig& config)
+        {
+            ReadSetting(json, "listen_host", config.listenHost);
+            ReadSetting(json, "listen_port", config.listenPort, 1, 65535);
+            ReadSetting(json, "access_token", config.accessToken);
+            ReadSetting(json, "max_agent_steps", config.maxAgentSteps);
+            ReadSetting(json, "message_worker_count", config.messageWorkerCount, 1, 32);
+            ReadSetting(json, "llm_timeout_seconds", config.llmTimeoutSeconds);
+            ReadSetting(json, "tool_timeout_seconds", config.toolTimeoutSeconds);
+            ReadSetting(json, "history_limit", config.historyLimit);
+            ReadSetting(json, "continuation_window_seconds", config.continuationWindowSeconds);
+            ReadSetting(json, "reply_cooldown_seconds", config.replyCooldownSeconds);
+            ReadSetting(json, "gate_on_continuation", config.gateOnContinuation);
+            ReadSetting(json, "llm_base_url", config.llmBaseUrl);
+            ReadSetting(json, "llm_model", config.llmModel);
+            ReadSetting(json, "web_search", config.webSearchEnabled);
+            ReadSetting(json, "llm_api_key_env", config.llmApiKeyEnv);
+            ReadSetting(json, "log_level", config.logLevel);
+            ReadSetting(json, "plugin_directory", config.pluginDirectory);
+            ReadSetting(json, "persona_directory", config.personaDirectory);
+            ReadSetting(json, "persona_name", config.personaName);
+            ReadSetting(json, "storage_path", config.storagePath);
+            ReadSetting(json, "log_path", config.logPath);
+            ReadSetting(json, "onebot_mode", config.oneBotMode);
+            ReadSetting(json, "onebot_client_url", config.oneBotClientUrl);
+            ReadSetting(json, "onebot_client_token", config.oneBotClientToken);
+            ReadSetting(json, "dry_run", config.dryRun);
+            ReadSetting(json, "proactive_interval_minutes", config.proactiveIntervalMinutes);
+            ReadSetting(json, "http_timeout_seconds", config.httpTimeoutSeconds);
+            ReadSetting(json, "vision_model", config.visionModel);
+            ReadSetting(json, "vision_base_url", config.visionBaseUrl);
+            ReadSetting(json, "vision_api_key_env", config.visionApiKeyEnv);
+            ReadSetting(json, "vision_max_image_bytes", config.visionMaxImageBytes);
+            ReadSetting(json, "webui_enabled", config.webUiEnabled);
+            ReadSetting(json, "webui_token", config.webUiToken);
+            ReadSetting(json, "webui_directory", config.webUiDirectory);
+            ReadSetting(json, "history_inject_turns", config.historyInjectTurns);
+            ReadSetting(json, "run_seconds", config.runSeconds);
+            ReadSetting(json, "webui_port", config.webUiPort, 1, 65535);
+            ReadSetting(json, "proactive_active_start", config.proactiveActiveStart, 0, 23);
+            ReadSetting(json, "proactive_active_end", config.proactiveActiveEnd, 0, 24);
+            ReadList(json, "wake_words", config.wakeWords);
+            ReadList(json, "master_ids", config.masterIds);
+            ReadList(json, "admin_ids", config.adminIds);
+            ReadList(json, "proactive_groups", config.proactiveGroups);
+        }
+
 #if defined(_WIN32)
         // 把 UTF-16 文本转换为 UTF-8，保证中文环境变量不丢失
         std::string WideToUtf8(const wchar_t* text, int length)
@@ -193,9 +301,26 @@ namespace sesame
             }
         }
 
-        // 外部 MCP 服务器配置和启动时要记录的解析错误。
+        const auto file = ConfigDirectory() / "framework.json";
+        const auto json = ReadConfigObject(file);
+        try
+        {
+            ApplyFrameworkConfig(json, config);
+        }
+        catch (const std::invalid_argument& error)
+        {
+            throw std::runtime_error(file.u8string() + ": " + error.what());
+        }
+
+        // 控制台通过这个 HTTP 接口判断受管进程是否就绪。
+        if (!ReadEnvironment("SESAME_CONSOLE_STOP_FILE", "").empty())
+            config.webUiEnabled = true;
+
+        const auto servers = json.find("mcp_servers");
         config.mcpServers = McpServerConfig::ParseList(
-            ReadEnvironment("SESAME_MCP_SERVERS", std::string()), config.mcpConfigWarning);
+            servers != json.end() && !servers->is_null() ? servers->dump() :
+                ReadEnvironment("SESAME_MCP_SERVERS", ""),
+            config.mcpConfigWarning);
 
         m_config = config;
         return m_config;

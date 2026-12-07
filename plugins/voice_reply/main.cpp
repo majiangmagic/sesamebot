@@ -9,6 +9,8 @@
 #include <windows.h>
 
 #include "sesame/core/MessageSender.h"
+#include "sesame/config/ConfigFiles.h"
+#include "sesame/config/ConfigManager.h"
 #include "sesame/plugin/PluginAbi.h"
 
 namespace
@@ -35,8 +37,7 @@ namespace
 
     std::string Environment(const char* name)
     {
-        const char* value = std::getenv(name);
-        return value ? Trim(value) : "";
+        return Trim(sesame::ConfigManager::ReadEnvironment(name, ""));
     }
 
     Json ReadJson(const fs::path& path)
@@ -45,9 +46,11 @@ namespace
         return file ? Json::parse(file, nullptr, false) : Json();
     }
 
-    Json ReadAstrBotProvider()
+    Json ReadAstrBotProvider(const Json& local)
     {
-        const auto source = Environment("SESAME_VOICE_ASTRBOT_CONFIG");
+        const auto configured = local.find("astrbot_config_path");
+        const auto source = configured != local.end() && configured->is_string()
+            ? configured->get<std::string>() : Environment("SESAME_VOICE_ASTRBOT_CONFIG");
         if (source.empty()) return {};
         const auto config = ReadJson(fs::u8path(source));
         const auto providers = config.find("provider");
@@ -69,15 +72,16 @@ namespace
 
         static Settings Load()
         {
-            const auto local = ReadJson("config/voice_reply.json");
-            const auto legacy = ReadAstrBotProvider();
-            const auto read = [&](const char* env, const char* field, const char* fallback) {
-                auto value = Environment(env);
-                if (value.empty()) value = Trim(Text(local, field));
+            const auto local = sesame::LoadPluginConfig("voice_reply");
+            const auto legacy = ReadAstrBotProvider(local);
+            const auto read = [&](const char* env, const char* field, const char* fallback,
+                                  bool environmentFirst = false) {
+                auto value = environmentFirst ? Environment(env) : Trim(Text(local, field));
+                if (value.empty()) value = environmentFirst ? Trim(Text(local, field)) : Environment(env);
                 if (value.empty()) value = Trim(Text(legacy, field));
                 return value.empty() ? std::string(fallback) : value;
             };
-            return {read("MINIMAX_API_KEY", "api_key", ""),
+            return {read("MINIMAX_API_KEY", "api_key", "", true),
                     read("MINIMAX_TTS_API_BASE", "api_base", "https://api.minimax.cn/v1/t2a_v2"),
                     read("MINIMAX_TTS_MODEL", "model", "speech-2.8-hd")};
         }

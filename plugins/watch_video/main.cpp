@@ -21,6 +21,8 @@
 #include <gdiplus.h>
 #include <wincrypt.h>
 
+#include "sesame/config/ConfigFiles.h"
+#include "sesame/config/ConfigManager.h"
 #include "sesame/plugin/PluginAbi.h"
 
 namespace
@@ -169,10 +171,9 @@ namespace
         std::set<std::string> masters;
         std::set<std::string> admins;
 
-        static std::set<std::string> RoleIds(const char* name)
+        static std::set<std::string> RoleIds(const std::string& value)
         {
-            const char* value = std::getenv(name);
-            std::istringstream entries(value ? value : "");
+            std::istringstream entries(value);
             std::set<std::string> ids;
             for (std::string entry; std::getline(entries, entry, ',');)
             {
@@ -187,9 +188,8 @@ namespace
 
         void Load()
         {
-            const auto config = json::parse(
-                ReadFile("config/legacy/astrbot_plugin_sesame_watch_video_config.json"),
-                nullptr, false);
+            const auto config = sesame::LoadPluginConfig(
+                "watch_video", "astrbot_plugin_sesame_watch_video_config.json");
             if (config.is_object())
             {
                 if (const auto frames = config.find("max_frames");
@@ -203,21 +203,29 @@ namespace
                     tokenBudget = budget->get<int>();
                 }
             }
-            if (const wchar_t* value = _wgetenv(L"SESAME_FFMPEG_PATH"); value && *value)
+            const auto toolPath = [&](const char* key, const char* env) {
+                const auto item = config.find(key);
+                return fs::u8path(item != config.end() && item->is_string() ?
+                    item->get<std::string>() : sesame::ConfigManager::ReadEnvironment(env, ""));
+            };
+            const auto encoder = toolPath("ffmpeg_path", "SESAME_FFMPEG_PATH");
+            if (!encoder.empty())
             {
-                ffmpeg = value;
+                ffmpeg = encoder;
                 const auto sibling = ffmpeg.parent_path() / L"ffprobe.exe";
                 if (fs::is_regular_file(sibling))
                 {
                     ffprobe = sibling;
                 }
             }
-            if (const wchar_t* value = _wgetenv(L"SESAME_FFPROBE_PATH"); value && *value)
+            const auto probe = toolPath("ffprobe_path", "SESAME_FFPROBE_PATH");
+            if (!probe.empty())
             {
-                ffprobe = value;
+                ffprobe = probe;
             }
-            masters = RoleIds("SESAME_MASTER_IDS");
-            admins = RoleIds("SESAME_ADMIN_IDS");
+            const auto framework = sesame::ConfigManager().Load();
+            masters = RoleIds(framework.masterIds);
+            admins = RoleIds(framework.adminIds);
         }
     };
 

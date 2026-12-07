@@ -1,9 +1,9 @@
 ﻿# 验证续聊窗口：@ 打开窗口后，连发多条不 @ 的消息，看是否都能进模型。
 param(
     [string]$Uri = 'ws://127.0.0.1:6198/ws',
-    [long]$SelfId = 1000000301,
-    [long]$GroupId = 1000000101,
-    [long]$UserId = 1000000201
+    [long]$SelfId = 3225109853,
+    [long]$GroupId = 1023401706,
+    [long]$UserId = 2835772459
 )
 
 $ErrorActionPreference = 'Stop'

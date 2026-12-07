@@ -6,8 +6,8 @@
 param(
     [int]$ListenPort = 6199,
     [int]$RunSeconds = 25,
-    [long]$SelfId = 1000000301,
-    [long]$GroupId = 1000000101
+    [long]$SelfId = 3225109853,
+    [long]$GroupId = 1023401706
 )
 
 $ErrorActionPreference = 'Stop'

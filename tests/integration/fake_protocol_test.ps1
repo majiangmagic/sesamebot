@@ -2,9 +2,9 @@
 # 用途：在不依赖真实 QQ 消息的情况下验证唤醒、窗口、图片解析与工具链路。
 param(
     [string]$Uri = 'ws://127.0.0.1:6199/ws',
-    [long]$SelfId = 1000000301,
-    [long]$GroupId = 1000000101,
-    [long]$UserId = 1000000201,
+    [long]$SelfId = 3225109853,
+    [long]$GroupId = 1023401706,
+    [long]$UserId = 2835772459,
     [string]$ImageUrl = 'https://www.python.org/static/img/python-logo.png'
 )
 

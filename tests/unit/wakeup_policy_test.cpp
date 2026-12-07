@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <string>
 
-#include "sesame/api/OneBotTypes.h"
+#include "sesame/api/InboundEvent.h"
 #include "sesame/core/BotMessageTracker.h"
 #include "sesame/core/WakeupPolicy.h"
 #include "sesame/domain/Session.h"
@@ -31,10 +31,10 @@ namespace
     // 构造一条群消息事件，减少重复代码
     sesame::InboundEvent MakeGroupEvent(std::int64_t sender, const std::string& text)
     {
-        sesame::InboundEvent event(sesame::EventKind::Message, "{}");
-        event.SetTarget(sesame::MessageTarget(sesame::TargetKind::Group, 1000000102));
+        sesame::InboundEvent event(sesame::EventKind::Message);
+        event.SetTarget(sesame::MessageTarget(sesame::TargetKind::Group, 628600424));
         event.SetSenderNumber(sender);
-        event.SetSelfNumber(1000000301);
+        event.SetSelfNumber(3225109853);
         event.SetMessageId(1001);
         event.SetPlainText(text);
         return event;
@@ -43,10 +43,10 @@ namespace
     // 构造一条私聊事件
     sesame::InboundEvent MakePrivateEvent(std::int64_t sender, const std::string& text)
     {
-        sesame::InboundEvent event(sesame::EventKind::Message, "{}");
+        sesame::InboundEvent event(sesame::EventKind::Message);
         event.SetTarget(sesame::MessageTarget(sesame::TargetKind::Private, 10001));
         event.SetSenderNumber(sender);
-        event.SetSelfNumber(1000000301);
+        event.SetSelfNumber(3225109853);
         event.SetMessageId(1002);
         event.SetPlainText(text);
         return event;
@@ -78,11 +78,11 @@ int main()
 {
     sesame::BotMessageTracker tracker;
     const sesame::WakeupPolicy policy(MakeDefaultConfig(), tracker);
-    sesame::Session session("group:1000000102", 50);
+    sesame::Session session("group:628600424", 50);
 
     // 分支 1：机器人自己发的消息不得唤醒
     {
-        sesame::InboundEvent event = MakeGroupEvent(1000000301, "self echo");
+        sesame::InboundEvent event = MakeGroupEvent(3225109853, "self echo");
         const sesame::WakeupDecision decision = policy.Evaluate(event, session);
         Check(!decision.shouldWake && decision.reason == "self-message", "self message is skipped");
     }
@@ -149,7 +149,7 @@ int main()
 
     // 分支 9：窗口关闭后不再唤醒
     {
-        sesame::Session freshSession("group:1000000102", 50);
+        sesame::Session freshSession("group:628600424", 50);
         sesame::InboundEvent event = MakeGroupEvent(10001, "continue talking");
         const sesame::WakeupDecision decision = policy.Evaluate(event, freshSession);
         Check(!decision.shouldWake && decision.reason == "no-trigger",
@@ -158,7 +158,7 @@ int main()
 
     // 分支 10：空文本在窗口内不唤醒
     {
-        sesame::Session repliedSession("group:1000000102", 50);
+        sesame::Session repliedSession("group:628600424", 50);
         repliedSession.NoteAssistantReply("previous answer");
         sesame::InboundEvent event = MakeGroupEvent(10001, "");
         const sesame::WakeupDecision decision = policy.Evaluate(event, repliedSession);
@@ -197,7 +197,7 @@ int main()
     {
         StubGate gate(true, true);
         const sesame::WakeupPolicy defaultPolicy(MakeDefaultConfig(), tracker, &gate);
-        sesame::Session repliedSession("group:1000000102", 50);
+        sesame::Session repliedSession("group:628600424", 50);
         repliedSession.NoteAssistantReply("previous answer");
         sesame::InboundEvent event = MakeGroupEvent(10001, "continue talking");
         const sesame::WakeupDecision decision = defaultPolicy.Evaluate(event, repliedSession);
@@ -207,7 +207,7 @@ int main()
 
     // 分支 12：显式开启语义门后，接受与拒绝都按判定走
     {
-        sesame::Session repliedSession("group:1000000102", 50);
+        sesame::Session repliedSession("group:628600424", 50);
         repliedSession.NoteAssistantReply("previous answer");
         sesame::InboundEvent event = MakeGroupEvent(10001, "someone else is talking");
 
@@ -228,7 +228,7 @@ int main()
     {
         StubGate gate(false, false);
         const sesame::WakeupPolicy gatedPolicy(MakeGatedWindowConfig(), tracker, &gate);
-        sesame::Session repliedSession("group:1000000102", 50);
+        sesame::Session repliedSession("group:628600424", 50);
         repliedSession.NoteAssistantReply("previous answer");
         sesame::InboundEvent event = MakeGroupEvent(10001, "ambiguous message");
         const sesame::WakeupDecision decision = gatedPolicy.Evaluate(event, repliedSession);

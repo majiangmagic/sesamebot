@@ -78,13 +78,13 @@ namespace sesame
           m_windowsEncoding(true)
         {
         std::error_code code;
-        const std::filesystem::path filePath(m_path);
+        const auto filePath = std::filesystem::u8path(m_path);
         if (filePath.has_parent_path())
         {
             std::filesystem::create_directories(filePath.parent_path(), code);
         }
 
-        m_stream.open(m_path, std::ios::out | std::ios::app | std::ios::binary);
+        m_stream.open(filePath, std::ios::out | std::ios::app | std::ios::binary);
         if (!m_stream.is_open())
         {
             m_openError = "cannot open log file: " + m_path;
@@ -94,7 +94,7 @@ namespace sesame
         // 只有 UTF-8 模式才写 BOM；GBK 模式加了 BOM 反而会让读取端判断错编码
         // 没有 BOM 时中文会显示成乱码，加上 BOM 才能自动识别
         std::error_code sizeCode;
-        const std::uintmax_t existingSize = std::filesystem::file_size(m_path, sizeCode);
+        const std::uintmax_t existingSize = std::filesystem::file_size(filePath, sizeCode);
         if (!sizeCode && existingSize == 0 && !m_windowsEncoding)
         {
             m_stream.write("\xEF\xBB\xBF", 3);

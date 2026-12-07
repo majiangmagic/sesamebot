@@ -2,9 +2,9 @@
 # 覆盖 mention、qzone_list、save_meme、stay_silent 与记忆工具。
 param(
     [string]$Uri = 'ws://127.0.0.1:6198/ws',
-    [long]$SelfId = 1000000301,
-    [long]$GroupId = 1000000101,
-    [long]$UserId = 1000000201
+    [long]$SelfId = 3225109853,
+    [long]$GroupId = 1023401706,
+    [long]$UserId = 2835772459
 )
 
 $ErrorActionPreference = 'Stop'
@@ -102,8 +102,8 @@ function At-Text {
 
 $cases = @(
     @{ id = 8001; text = '看看我空间发了什么说说' },
-    @{ id = 8002; text = '帮我艾特一下 1000000201，说该睡了' },
-    @{ id = 8003; text = '你最近记得示例群友甲什么' }
+    @{ id = 8002; text = '帮我艾特一下 2835772459，说该睡了' },
+    @{ id = 8003; text = '你最近记得麻酱什么' }
 )
 
 foreach ($case in $cases) {

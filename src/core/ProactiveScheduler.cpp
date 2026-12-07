@@ -1,6 +1,7 @@
 #include "sesame/core/ProactiveScheduler.h"
 
 #include <ctime>
+#include <mutex>
 #include <sstream>
 
 #include "sesame/core/SessionHistory.h"
@@ -231,6 +232,8 @@ namespace sesame
     {
         const MessageTarget target(TargetKind::Group, groupNumber);
         const std::string sessionKey = target.ToSessionId();
+        const auto sessionMutex = m_runtime.AcquireSessionMutex(sessionKey);
+        std::lock_guard<std::mutex> sessionGuard(*sessionMutex);
 
         // 主动回合依赖历史判断话题，先确保历史已从存储恢复
         RestoreHistory(sessionKey);

@@ -5,20 +5,16 @@
 #include <map>
 #include <string>
 
+#include "sesame/api/MessageReference.h"
+
 namespace sesame
 {
-    struct ContextQuote
-    {
-        std::int64_t sender = 0;
-        std::string text;
-    };
-
     // Resolve message references once per event, including those in stored history.
     class MessageContext
     {
     public:
         using FetchQuote = std::function<ContextQuote(std::int64_t)>;
-        using FetchForward = std::function<std::string(const std::string&)>;
+        using FetchForward = std::function<std::optional<ContextForward>(const std::string&, std::size_t)>;
 
         MessageContext(FetchQuote fetchQuote, FetchForward fetchForward);
         std::string Snapshot(const std::string& text);
@@ -32,6 +28,6 @@ namespace sesame
         FetchQuote m_fetchQuote;
         FetchForward m_fetchForward;
         std::map<std::int64_t, ContextQuote> m_quotes;
-        std::map<std::string, std::string> m_forwards;
+        std::map<std::string, std::optional<ContextForward>> m_forwards;
     };
 }

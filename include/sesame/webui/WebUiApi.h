@@ -5,7 +5,7 @@
 
 #include "sesame/config/ConfigManager.h"
 #include "sesame/config/PersonaProvider.h"
-#include "sesame/contract/IOneBotTransport.h"
+#include "sesame/contract/IMessageSource.h"
 #include "sesame/core/BotRuntime.h"
 #include "sesame/core/MessageSender.h"
 #include "sesame/logging/Logger.h"
@@ -25,7 +25,7 @@ namespace sesame
                  BotRuntime& runtime,
                  ToolRegistry& tools,
                  PluginHost& plugins,
-                 IOneBotTransport& transport,
+                 IMessageSource& transport,
                  PersonaProvider& persona,
                  IMessageSender& sender,
                  std::shared_ptr<ILogger> logger, ModelProviders& models);
@@ -90,7 +90,7 @@ namespace sesame
         PluginHost& m_plugins;
 
         // 传输层
-        IOneBotTransport& m_transport;
+        IMessageSource& m_transport;
 
         // 角色卡
         PersonaProvider& m_persona;

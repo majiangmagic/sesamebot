@@ -61,7 +61,7 @@ namespace sesame
 
         // 数据库所在目录可能不存在，先创建
         std::error_code code;
-        const std::filesystem::path filePath(path);
+        const auto filePath = std::filesystem::u8path(path);
         if (filePath.has_parent_path())
         {
             std::filesystem::create_directories(filePath.parent_path(), code);

@@ -1,12 +1,13 @@
 # SesameBot build script.
-# IMPORTANT: VSLANG must be 1033 (English). On a Chinese Windows, cl.exe prints
-# dependency lines as "注意: 包含文件:" which Ninja cannot parse, so header
-# dependencies are silently lost and editing a header will not rebuild the
-# sources that include it. That mismatch caused a stack corruption crash once.
+# Use the same compiler output encoding during CMake detection and Ninja builds.
 
 param(
     [switch]$Clean,
-    [string]$Config = 'Release'
+    [string]$Config = 'Release',
+    [Parameter(Mandatory = $true)]
+    [Alias('OutputDirectory')]
+    [ValidateNotNullOrEmpty()]
+    [string]$BuildDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,7 +23,7 @@ if (-not $cmake) { throw 'cmake.exe not found inside BuildTools' }
 $env:VSLANG = '1033'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$buildDir = Join-Path $projectRoot 'build'
+$buildDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDirectory)
 $uiRoot = Join-Path $projectRoot 'ui'
 
 Push-Location $uiRoot
@@ -40,9 +41,9 @@ $buildArgs = "--build `"$buildDir`""
 
 if ($Clean) { $buildArgs += ' --clean-first' }
 
-$command = "call `"$vcvars`" >nul 2>&1 && `"$cmake`" $configureArgs && `"$cmake`" $buildArgs"
-Write-Output "building: $Config  clean=$Clean"
-cmd /c $command
+$command = "chcp 65001 >nul && call `"$vcvars`" >nul 2>&1 && `"$cmake`" $configureArgs && `"$cmake`" $buildArgs"
+Write-Output "building: $Config  clean=$Clean  directory=$buildDir"
+cmd /d /v:off /c $command
 if ($LASTEXITCODE -ne 0) {
     Write-Output "build failed with exit code $LASTEXITCODE"
     exit $LASTEXITCODE

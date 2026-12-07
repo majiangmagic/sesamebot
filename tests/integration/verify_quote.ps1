@@ -36,31 +36,31 @@ function Receive-Payload {
 
 $now = [int][double]::Parse((Get-Date -UFormat %s))
 
-# 第一条：示例群友丙说「30 差不多了」，稍后会被引用
+# 第一条：鲸落说「30 差不多了」，稍后会被引用
 $event1 = @{
     post_type = 'message'; message_type = 'group'; sub_type = 'normal'
-    message_id = 9901; group_id = 1000000101; user_id = 1000000202; self_id = 1000000301
+    message_id = 9901; group_id = 1023401706; user_id = 1979282093; self_id = 3225109853
     raw_message = '30 差不多了'
     message = @(@{ type = 'text'; data = @{ text = '30 差不多了' } })
     time = $now
-    sender = @{ user_id = 1000000202; nickname = '示例群友丙'; card = '示例群友丙' }
+    sender = @{ user_id = 1979282093; nickname = '鲸落'; card = '鲸落' }
 } | ConvertTo-Json -Depth 10 -Compress
 
 Send-Payload -Payload $event1
 Start-Sleep -Seconds 2
 
-# 第二条：示例群友乙引用示例群友丙那条并 @ 机器人（立即进入应答循环，不能让 get_msg 超时）
+# 第二条：老麻引用鲸落那条并 @ 机器人（立即进入应答循环，不能让 get_msg 超时）
 $event2 = @{
     post_type = 'message'; message_type = 'group'; sub_type = 'normal'
-    message_id = 9902; group_id = 1000000101; user_id = 1000000203; self_id = 1000000301
+    message_id = 9902; group_id = 1023401706; user_id = 211679827; self_id = 3225109853
     raw_message = '那就 30'
     message = @(
         @{ type = 'reply'; data = @{ id = '9901' } }
-        @{ type = 'at'; data = @{ qq = '1000000301' } }
+        @{ type = 'at'; data = @{ qq = '3225109853' } }
         @{ type = 'text'; data = @{ text = ' 那就 30，你改一下' } }
     )
     time = ($now + 40)
-    sender = @{ user_id = 1000000203; nickname = '示例群友乙'; card = '示例群友乙' }
+    sender = @{ user_id = 211679827; nickname = '老麻'; card = '老麻' }
 } | ConvertTo-Json -Depth 10 -Compress
 
 Send-Payload -Payload $event2
@@ -75,9 +75,9 @@ while ((Get-Date) -lt $deadline) {
         if ($json.PSObject.Properties.Name -contains 'action') {
             if ($json.action -eq 'get_msg') {
                 $data = @{
-                    message_id = 9901; user_id = 1000000202; time = $now
+                    message_id = 9901; user_id = 1979282093; time = $now
                     message = @(@{ type = 'text'; data = @{ text = '30 差不多了' } })
-                    sender = @{ user_id = 1000000202; nickname = '示例群友丙'; card = '示例群友丙' }
+                    sender = @{ user_id = 1979282093; nickname = '鲸落'; card = '鲸落' }
                 }
                 $reply = @{ status = 'ok'; retcode = 0; data = $data; echo = $json.echo } |
                     ConvertTo-Json -Depth 10 -Compress

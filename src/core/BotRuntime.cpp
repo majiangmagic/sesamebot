@@ -45,6 +45,7 @@ namespace sesame
         summary << "listen=" << m_config.listenHost << ":" << m_config.listenPort
                 << " model=" << m_config.llmModel
                 << " maxAgentSteps=" << m_config.maxAgentSteps
+                << " messageWorkers=" << m_config.messageWorkerCount
                 << " historyLimit=" << m_config.historyLimit
                 << " continuationWindow=" << m_config.continuationWindowSeconds << "s"
                 << " pluginDirectory=" << m_config.pluginDirectory;
@@ -66,13 +67,18 @@ namespace sesame
         }
 
         m_logger->Write(LogLevel::Info, "runtime", "runtime stopping");
-        m_sessions.clear();
+        {
+            std::lock_guard<std::mutex> guard(m_sessionsMutex);
+            m_sessions.clear();
+            m_sessionMutexes.clear();
+        }
         m_running = false;
         m_logger->Write(LogLevel::Info, "runtime", "runtime stopped");
     }
 
     Session& BotRuntime::AcquireSession(const SessionId& sessionId)
     {
+        std::lock_guard<std::mutex> guard(m_sessionsMutex);
         const auto existing = m_sessions.find(sessionId);
         if (existing != m_sessions.end())
         {
@@ -84,8 +90,20 @@ namespace sesame
         return inserted.first->second;
     }
 
+    std::shared_ptr<std::mutex> BotRuntime::AcquireSessionMutex(const SessionId& sessionId)
+    {
+        std::lock_guard<std::mutex> guard(m_sessionsMutex);
+        auto& sessionMutex = m_sessionMutexes[sessionId];
+        if (!sessionMutex)
+        {
+            sessionMutex = std::make_shared<std::mutex>();
+        }
+        return sessionMutex;
+    }
+
     std::size_t BotRuntime::GetSessionCount() const
     {
+        std::lock_guard<std::mutex> guard(m_sessionsMutex);
         return m_sessions.size();
     }
 

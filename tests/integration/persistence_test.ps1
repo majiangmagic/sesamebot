@@ -45,15 +45,15 @@ function Invoke-Turn([int]$runSeconds) {
         $event = @{
             post_type    = 'message'
             message_type = 'group'
-            group_id     = 1000000101
-            user_id      = 1000000201
-            self_id      = 1000000301
+            group_id     = 1023401706
+            user_id      = 2835772459
+            self_id      = 3225109853
             message_id   = (Get-Random -Minimum 1000000 -Maximum 2000000)
             message      = @(
-                @{ type = 'at'; data = @{ qq = '1000000301' } },
+                @{ type = 'at'; data = @{ qq = '3225109853' } },
                 @{ type = 'text'; data = @{ text = ' say hi in one word' } }
             )
-            sender       = @{ user_id = 1000000201; nickname = 'tester' }
+            sender       = @{ user_id = 2835772459; nickname = 'tester' }
         } | ConvertTo-Json -Depth 6 -Compress
 
         $bytes = [System.Text.Encoding]::UTF8.GetBytes($event)
@@ -112,7 +112,7 @@ else { $results += 'FAIL: database file missing or empty' }
 # lost when the process is killed.
 $log2 = Invoke-Turn $RunSeconds
 $restoredCount = 0
-$restoredMatch = [regex]::Match([string]$log2, 'restored (\d+) turns for group:1000000101')
+$restoredMatch = [regex]::Match([string]$log2, 'restored (\d+) turns for group:1023401706')
 if ($restoredMatch.Success) {
     $restoredCount = [int]$restoredMatch.Groups[1].Value
 }

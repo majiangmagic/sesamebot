@@ -1,4 +1,4 @@
-#include "sesame/transport/WebSocketServer.h"
+#include "sesame/transport/platform/WebSocketServer.h"
 
 #include <algorithm>
 #include <cstring>
@@ -7,8 +7,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
-#include "sesame/transport/Sha1Base64.h"
-#include "sesame/transport/WebSocketFrame.h"
+#include "sesame/transport/platform/Sha1Base64.h"
+#include "sesame/transport/platform/WebSocketFrame.h"
 
 namespace sesame
 {

@@ -40,14 +40,14 @@ function Receive-Payload {
 
 $event = @{
     post_type = 'message'; message_type = 'group'; sub_type = 'normal'
-    message_id = 9101; group_id = 1000000101; user_id = 1000000201; self_id = 1000000301
+    message_id = 9101; group_id = 1023401706; user_id = 2835772459; self_id = 3225109853
     raw_message = '发个表情'
     message = @(
-        @{ type = 'at'; data = @{ qq = '1000000301' } },
+        @{ type = 'at'; data = @{ qq = '3225109853' } },
         @{ type = 'text'; data = @{ text = ' 发个表情看看' } }
     )
     time = 1700000000
-    sender = @{ user_id = 1000000201; nickname = 'test' }
+    sender = @{ user_id = 2835772459; nickname = 'test' }
 } | ConvertTo-Json -Depth 10 -Compress
 
 Send-Payload -Payload $event

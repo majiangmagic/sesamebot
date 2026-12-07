@@ -13,7 +13,7 @@
 namespace sesame
 {
     // 宿主与插件共同遵守的接口版本，任何破坏性变更都必须递增
-    constexpr int PLUGIN_API_VERSION = 7;
+    constexpr int PLUGIN_API_VERSION = 8;
 
     // 插件必须导出的函数名，宿主按名称解析
     namespace plugin_entry

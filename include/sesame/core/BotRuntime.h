@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -40,6 +41,9 @@ namespace sesame
         // 取得会话，不存在时按配置的历史上限创建
         Session& AcquireSession(const SessionId& sessionId);
 
+        // 取得会话专属锁，串行保护同一会话的历史读写
+        std::shared_ptr<std::mutex> AcquireSessionMutex(const SessionId& sessionId);
+
         // 查询当前会话数量
         std::size_t GetSessionCount() const;
 
@@ -61,6 +65,12 @@ namespace sesame
 
         // 会话表，键为会话标识
         std::unordered_map<std::string, Session> m_sessions;
+
+        // 会话锁表，保证同一会话串行、不同会话可并发
+        std::unordered_map<std::string, std::shared_ptr<std::mutex>> m_sessionMutexes;
+
+        // 保护会话和会话锁表
+        mutable std::mutex m_sessionsMutex;
 
         // 运行状态，避免重复启动
         bool m_running = false;

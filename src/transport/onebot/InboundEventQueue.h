@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <deque>
 
-#include "sesame/api/OneBotTypes.h"
+#include "sesame/api/InboundEvent.h"
 
 namespace sesame
 {

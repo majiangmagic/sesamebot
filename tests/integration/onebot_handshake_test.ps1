@@ -44,13 +44,13 @@ try {
     $event = @{
         post_type    = 'message'
         message_type = 'group'
-        group_id     = 1000000101
-        user_id      = 1000000201
+        group_id     = 1023401706
+        user_id      = 2835772459
         message_id   = 123456789
         message      = @(
             @{ type = 'text'; data = @{ text = 'integration-test-text' } }
         )
-        sender       = @{ user_id = 1000000201; nickname = 'tester' }
+        sender       = @{ user_id = 2835772459; nickname = 'tester' }
     } | ConvertTo-Json -Depth 6 -Compress
 
     $payload = [System.Text.Encoding]::UTF8.GetBytes($event)
@@ -81,9 +81,9 @@ $checks = @(
     @{ Name = 'handshake done'; Pattern = 'handshake completed' },
     @{ Name = 'client attached'; Pattern = 'client attached' },
     @{ Name = 'text parsed'; Pattern = 'text=integration-test-text' },
-    @{ Name = 'session id'; Pattern = 'group:1000000101' },
-    @{ Name = 'sender number'; Pattern = 'sender=1000000201' },
-    @{ Name = 'wake decision logged'; Pattern = '(skipped|wake) group:1000000101 reason=' }
+    @{ Name = 'session id'; Pattern = 'group:1023401706' },
+    @{ Name = 'sender number'; Pattern = 'sender=2835772459' },
+    @{ Name = 'wake decision logged'; Pattern = '(skipped|wake) group:1023401706 reason=' }
 )
 
 foreach ($check in $checks) {

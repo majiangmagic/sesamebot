@@ -1,10 +1,11 @@
-#include "sesame/transport/OneBotClientTransport.h"
+#include "sesame/transport/onebot/OneBotClientTransport.h"
 
+#include <algorithm>
 #include <chrono>
 
 #include <nlohmann/json.hpp>
 
-#include "sesame/transport/OneBotProtocol.h"
+#include "sesame/transport/onebot/OneBotProtocol.h"
 #include "InboundEventQueue.h"
 
 namespace sesame
@@ -113,7 +114,11 @@ namespace sesame
         m_readThread = std::thread(&OneBotClientTransport::ReadLoop, this);
 
         m_dispatching = true;
-        m_dispatchThread = std::thread(&OneBotClientTransport::DispatchLoop, this);
+        m_dispatchThreads.reserve(m_config.messageWorkerCount);
+        for (std::size_t index = 0; index < m_config.messageWorkerCount; ++index)
+        {
+            m_dispatchThreads.emplace_back(&OneBotClientTransport::DispatchLoop, this);
+        }
         return true;
     }
 
@@ -130,10 +135,14 @@ namespace sesame
         if (m_dispatching.exchange(false))
         {
             m_queueCondition.notify_all();
-            if (m_dispatchThread.joinable())
+            for (std::thread& worker : m_dispatchThreads)
             {
-                m_dispatchThread.join();
+                if (worker.joinable())
+                {
+                    worker.join();
+                }
             }
+            m_dispatchThreads.clear();
         }
 
         if (m_client)
@@ -145,6 +154,7 @@ namespace sesame
         {
             std::lock_guard<std::mutex> guard(m_queueMutex);
             m_eventQueue.clear();
+            m_activeSessions.clear();
         }
 
         {
@@ -257,22 +267,39 @@ namespace sesame
 
     void OneBotClientTransport::DispatchLoop()
     {
-        while (m_dispatching.load())
+        while (true)
         {
             InboundEvent event;
+            std::string sessionKey;
 
             {
                 std::unique_lock<std::mutex> lock(m_queueMutex);
-                m_queueCondition.wait_for(lock, std::chrono::milliseconds(200), [this]() {
-                    return !m_eventQueue.empty() || !m_dispatching.load();
+                m_queueCondition.wait(lock, [this]() {
+                    return !m_dispatching.load() ||
+                        std::any_of(m_eventQueue.begin(), m_eventQueue.end(), [this](const InboundEvent& queued) {
+                            return m_activeSessions.find(queued.GetTarget().ToSessionId()) ==
+                                   m_activeSessions.end();
+                        });
                 });
 
-                if (m_eventQueue.empty())
+                if (!m_dispatching.load())
+                {
+                    return;
+                }
+
+                const auto ready = std::find_if(m_eventQueue.begin(), m_eventQueue.end(),
+                    [this](const InboundEvent& queued) {
+                        return m_activeSessions.find(queued.GetTarget().ToSessionId()) ==
+                               m_activeSessions.end();
+                    });
+                if (ready == m_eventQueue.end())
                 {
                     continue;
                 }
-                event = std::move(m_eventQueue.front());
-                m_eventQueue.pop_front();
+                event = std::move(*ready);
+                sessionKey = event.GetTarget().ToSessionId();
+                m_eventQueue.erase(ready);
+                m_activeSessions.insert(sessionKey);
             }
 
             EventHandler handler;
@@ -281,45 +308,45 @@ namespace sesame
                 handler = m_eventHandler;
             }
 
-            if (!handler)
-            {
-                continue;
-            }
-
             bool discardQueuedMessages = false;
-            try
+            if (handler)
             {
-                handler(event, discardQueuedMessages);
-            }
-            catch (const std::exception& error)
-            {
-                if (m_logger)
+                try
                 {
-                    m_logger->Write(LogLevel::Error, "onebot",
-                                    std::string("event handler threw: ") + error.what());
+                    handler(event, discardQueuedMessages);
                 }
-            }
-            catch (...)
-            {
-                if (m_logger)
+                catch (const std::exception& error)
                 {
-                    m_logger->Write(LogLevel::Error, "onebot",
-                                    "event handler threw unknown exception");
+                    if (m_logger)
+                    {
+                        m_logger->Write(LogLevel::Error, "onebot",
+                                        std::string("event handler threw: ") + error.what());
+                    }
+                }
+                catch (...)
+                {
+                    if (m_logger)
+                    {
+                        m_logger->Write(LogLevel::Error, "onebot",
+                                        "event handler threw unknown exception");
+                    }
                 }
             }
 
-            if (discardQueuedMessages)
+            std::size_t discarded = 0;
             {
-                std::size_t discarded = 0;
+                std::lock_guard<std::mutex> guard(m_queueMutex);
+                if (discardQueuedMessages)
                 {
-                    std::lock_guard<std::mutex> guard(m_queueMutex);
                     discarded = DiscardQueuedMessages(m_eventQueue);
                 }
-                if (m_logger && discarded > 0)
-                {
-                    m_logger->Write(LogLevel::Info, "onebot",
-                                    "discarded queued messages=" + std::to_string(discarded));
-                }
+                m_activeSessions.erase(sessionKey);
+            }
+            m_queueCondition.notify_all();
+            if (m_logger && discarded > 0)
+            {
+                m_logger->Write(LogLevel::Info, "onebot",
+                                "discarded queued messages=" + std::to_string(discarded));
             }
         }
     }

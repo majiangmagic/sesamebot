@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -104,6 +105,9 @@ namespace sesame
 
         // 日志器
         std::shared_ptr<ILogger> m_logger;
+
+        // 默认非并行安全的工具共用此锁，避免并发调用插件内部状态
+        std::mutex m_nonParallelToolMutex;
     };
 
     // 系统提示构造器，负责产出人设与行为约束文本

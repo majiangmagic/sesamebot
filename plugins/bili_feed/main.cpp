@@ -24,6 +24,8 @@
 #include <gdiplus.h>
 #include <shlwapi.h>
 
+#include "sesame/config/ConfigFiles.h"
+#include "sesame/config/ConfigManager.h"
 #include "sesame/plugin/PluginAbi.h"
 #include "sesame/tools/ITool.h"
 
@@ -298,20 +300,19 @@ namespace
 
     std::filesystem::path CookiePath()
     {
-        if (const wchar_t* configured = _wgetenv(L"SESAME_BILI_COOKIES_PATH"))
-        {
-            return configured;
-        }
-        std::ifstream legacy("config/legacy/astrbot_plugin_sesame_bili_feed_config.json");
-        if (legacy)
-        {
-            const auto config = nlohmann::json::parse(legacy, nullptr, false);
-            if (config.is_object() && config.contains("cookies_path") &&
-                config["cookies_path"].is_string())
-            {
-                return std::filesystem::u8path(config["cookies_path"].get<std::string>());
-            }
-        }
+        const auto config = sesame::LoadPluginConfig("bili_feed");
+        const auto path = config.find("cookies_path");
+        if (path != config.end() && path->is_string())
+            return std::filesystem::u8path(path->get<std::string>());
+
+        const auto environment = sesame::ConfigManager::ReadEnvironment("SESAME_BILI_COOKIES_PATH", "");
+        if (!environment.empty()) return std::filesystem::u8path(environment);
+
+        const auto legacy = sesame::LoadPluginConfig(
+            "bili_feed", "astrbot_plugin_sesame_bili_feed_config.json");
+        const auto oldPath = legacy.find("cookies_path");
+        if (oldPath != legacy.end() && oldPath->is_string())
+            return std::filesystem::u8path(oldPath->get<std::string>());
         return "config/cookies/bilibili_cookies.txt";
     }
 

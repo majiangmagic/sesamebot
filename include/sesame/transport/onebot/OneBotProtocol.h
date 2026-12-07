@@ -1,19 +1,12 @@
 #pragma once
 
 #include <string>
-#include <vector>
 
-#include "sesame/api/BotTypes.h"
+#include "sesame/api/MessageReference.h"
 #include "sesame/api/OneBotTypes.h"
 
 namespace sesame
 {
-    struct ForwardMessage
-    {
-        std::int64_t sender = 0;
-        std::string text;
-    };
-
     // OneBot v11 报文解析器，服务端与客户端模式共用同一套解析逻辑
     class OneBotProtocol
     {
@@ -32,10 +25,9 @@ namespace sesame
         static std::string EscapeContextText(std::string text);
 
         // 解析协议返回的消息正文，展开与缩进由上下文层负责。
-        static bool ParseForwardMessages(const std::string& dataJson,
-                                         std::size_t maxEntries,
-                                         std::size_t& total,
-                                         std::vector<ForwardMessage>& messages);
+        static std::optional<ContextForward> ParseForwardMessages(
+            const std::string& dataJson, std::size_t maxEntries);
+
         // 解析入站事件，无法解析时返回 Unknown 类型事件
         static InboundEvent ParseEvent(const std::string& text);
     };

@@ -1,4 +1,4 @@
-#include "sesame/transport/WebSocketClient.h"
+#include "sesame/transport/platform/WebSocketClient.h"
 
 #include <random>
 #include <string>
@@ -6,8 +6,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
-#include "sesame/transport/Sha1Base64.h"
-#include "sesame/transport/WebSocketFrame.h"
+#include "sesame/transport/platform/Sha1Base64.h"
+#include "sesame/transport/platform/WebSocketFrame.h"
 
 namespace sesame
 {
@@ -78,7 +78,7 @@ namespace sesame
         {
             if (m_logger)
             {
-                m_logger->Write(LogLevel::Error, "onebot", "WSAStartup failed in client");
+                m_logger->Write(LogLevel::Error, "transport", "WSAStartup failed in client");
             }
             return false;
         }
@@ -95,7 +95,7 @@ namespace sesame
         {
             if (m_logger)
             {
-                m_logger->Write(LogLevel::Error, "onebot",
+                m_logger->Write(LogLevel::Error, "transport",
                                 "cannot resolve " + m_host + ": " + std::to_string(resolved));
             }
             WSACleanup();
@@ -114,7 +114,7 @@ namespace sesame
         {
             if (m_logger)
             {
-                m_logger->Write(LogLevel::Error, "onebot",
+                m_logger->Write(LogLevel::Error, "transport",
                                 "connect failed to " + m_host + ":" + portText +
                                     ", code=" + std::to_string(WSAGetLastError()));
             }
@@ -138,7 +138,7 @@ namespace sesame
         m_open = true;
         if (m_logger)
         {
-            m_logger->Write(LogLevel::Info, "onebot",
+            m_logger->Write(LogLevel::Info, "transport",
                             "connected to " + m_remoteDescription + " as websocket client");
         }
         return true;
@@ -181,7 +181,7 @@ namespace sesame
                 const std::size_t end = header.find("\r\n");
                 const std::string statusLine =
                     (end == std::string::npos) ? header : header.substr(0, end);
-                m_logger->Write(LogLevel::Error, "onebot",
+                m_logger->Write(LogLevel::Error, "transport",
                                 "handshake rejected by peer: " + statusLine);
             }
             return false;

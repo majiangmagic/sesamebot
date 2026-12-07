@@ -66,8 +66,8 @@ namespace
         const std::string text = R"json([
             {
                 "name": "bili",
-                "command": "\"C:\\local-mcp\\polylens-bilibili-mcp\\.venv\\Scripts\\python.exe\" -m polylens_bilibili --transport stdio",
-                "cwd": "C:\\local-mcp\\polylens-bilibili-mcp",
+                "command": "\"D:\\python\\python.exe\" -m polylens_bilibili --transport stdio",
+                "cwd": "D:\\qbot\\mcp\\polylens-bilibili-mcp",
                 "skip": ["get_version", "logout"],
                 "timeoutSeconds": 240
             },
@@ -91,7 +91,7 @@ namespace
 
         ExpectEqual("first: name", servers[0].name, "bili");
         ExpectEqual("first: cwd", servers[0].workingDirectory,
-                    "C:\\local-mcp\\polylens-bilibili-mcp");
+                    "D:\\qbot\\mcp\\polylens-bilibili-mcp");
         ExpectNumber("first: skip size", static_cast<long long>(servers[0].skipTools.size()), 2);
         ExpectNumber("first: timeout", servers[0].timeoutSeconds, 240);
         Expect("first: enabled default", servers[0].enabled, "enabled should default to true");

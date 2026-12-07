@@ -1,4 +1,4 @@
-#include "sesame/transport/Sha1Base64.h"
+#include "sesame/transport/platform/Sha1Base64.h"
 
 #include <array>
 #include <cstring>

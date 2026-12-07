@@ -17,7 +17,7 @@ namespace sesame
                        BotRuntime& runtime,
                        ToolRegistry& tools,
                        PluginHost& plugins,
-                       IOneBotTransport& transport,
+                       IMessageSource& transport,
                        PersonaProvider& persona,
                        IMessageSender& sender,
                        std::shared_ptr<ILogger> logger, ModelProviders& models)

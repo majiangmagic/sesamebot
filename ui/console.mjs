@@ -2,15 +2,13 @@ import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { access, open, readFile, writeFile, unlink } from 'node:fs/promises'
-import { resolve, extname, dirname } from 'node:path'
+import { resolve, extname, dirname, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const runtime = resolve(process.env.SESAME_CONSOLE_RUNTIME || resolve(here, '../build/bin'))
 const staticRoot = resolve(here, 'dist')
-const executable = resolve(runtime, 'sesamebot.exe')
 const run = promisify(execFile)
 const powershell = process.platform === 'win32'
   ? resolve(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
@@ -23,22 +21,75 @@ try {
   if (error.code !== 'ENOENT') throw error
 }
 
+const runtime = resolve(process.env.SESAME_CONSOLE_RUNTIME || resolve(here, '../build/bin'))
+const executable = resolve(runtime, 'sesamebot.exe')
+const build = dirname(runtime)
+const projectConfig = resolve(build, '../config')
+let configDirectory = resolve(runtime, 'config')
+if (process.env.SESAME_CONFIG_DIRECTORY) {
+  configDirectory = resolve(runtime, process.env.SESAME_CONFIG_DIRECTORY)
+} else if (basename(runtime).toLowerCase() === 'bin' && basename(build).toLowerCase() === 'build') {
+  try {
+    await access(resolve(projectConfig, 'framework.json'))
+    configDirectory = projectConfig
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+}
+const frameworkFile = resolve(configDirectory, 'framework.json')
+
+async function readFrameworkConfig() {
+  const text = await readFile(frameworkFile, 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    return '{}'
+  })
+  try {
+    const config = JSON.parse(text.replace(/^\uFEFF/, ''))
+    if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error()
+    return config
+  } catch {
+    throw new Error('需要有效的 JSON 对象 · ' + frameworkFile)
+  }
+}
+
 function port(value, fallback) {
   const number = Number(value || fallback)
   if (!Number.isInteger(number) || number < 1 || number > 65535) throw new Error('端口无效')
   return number
 }
 
-const consolePort = port(process.env.SESAME_CONSOLE_PORT, 5100)
-const botPort = port(process.env.SESAME_WEBUI_PORT, 5098)
-if (botPort === consolePort) throw new Error('控制台和 C++ 接口需要使用不同端口')
+function configPort(config, key, environment, fallback) {
+  const value = config[key]
+  if (value == null) return port(process.env[environment], fallback)
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new Error('端口无效 · ' + key + ' · ' + frameworkFile)
+  }
+  return value
+}
+
+function botSettings(config) {
+  const botPort = configPort(config, 'webui_port', 'SESAME_WEBUI_PORT', 5098)
+  if (botPort === consolePort) throw new Error('控制台和 C++ 接口需要使用不同端口')
+  for (const key of ['webui_token', 'log_path']) {
+    if (config[key] != null && typeof config[key] !== 'string') {
+      throw new Error('需要字符串 · ' + key + ' · ' + frameworkFile)
+    }
+  }
+  const token = config.webui_token ?? process.env.SESAME_WEBUI_TOKEN
+  const logPath = config.log_path ?? (process.env.SESAME_LOG_PATH || 'logs/sesamebot.log')
+  return {
+    origin: 'http://127.0.0.1:' + botPort,
+    headers: token ? { Authorization: 'Bearer ' + token } : {},
+    logPath: logPath ? resolve(runtime, logPath) : '',
+  }
+}
+
+const initialConfig = await readFrameworkConfig()
+const consolePort = configPort(initialConfig, 'console_port', 'SESAME_CONSOLE_PORT', 5100)
 const host = '127.0.0.1:' + consolePort
 const origin = 'http://' + host
-const botOrigin = 'http://127.0.0.1:' + botPort
-const logPath = resolve(runtime, process.env.SESAME_LOG_PATH || 'logs/sesamebot.log')
+let bot = botSettings(initialConfig)
 const session = randomBytes(24).toString('hex')
-const token = process.env.SESAME_WEBUI_TOKEN
-const headers = token ? { Authorization: 'Bearer ' + token } : {}
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.ico': 'image/x-icon' }
 
@@ -93,15 +144,17 @@ async function stopBot(pid) {
   if (await findProcess() === pid) throw new Error('机器人进程尚未退出')
 }
 
-async function startBot() {
+async function startBot(settings) {
   operation = 'starting'
   await access(executable)
+  bot = settings
   stopFile = resolve(runtime, '.console-stop-' + randomBytes(16).toString('hex'))
   const signalPath = stopFile
   const instance = spawn(executable, [], {
     cwd: runtime, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, SESAME_CONSOLE_STOP_FILE: signalPath, SESAME_WEBUI_ENABLED: '1',
-      SESAME_WEBUI_DIRECTORY: staticRoot, PYTHONIOENCODING: 'utf-8' },
+    env: { ...process.env, SESAME_CONSOLE_STOP_FILE: signalPath,
+      SESAME_CONFIG_DIRECTORY: configDirectory, SESAME_WEBUI_DIRECTORY: staticRoot,
+      PYTHONIOENCODING: 'utf-8' },
   })
   child = instance
   instance.stdout.resume()
@@ -126,7 +179,9 @@ async function startBot() {
   log('正在启动机器人 · PID ' + processId)
   for (let attempt = 0; attempt < 120; attempt++) {
     if (child !== instance) throw new Error('机器人启动后退出，请查看日志')
-    const response = await fetch(botOrigin + '/api/status', { headers, signal: AbortSignal.timeout(600) }).catch(() => null)
+    const response = await fetch(bot.origin + '/api/status', {
+      headers: bot.headers, signal: AbortSignal.timeout(600),
+    }).catch(() => null)
     if (response?.ok) {
       log('机器人接口已就绪')
       operation = 'connecting'
@@ -155,11 +210,13 @@ function control(action) {
   void (async () => {
     try {
       processId = await findProcess()
+      const settings = action !== 'stop' && (!processId || action === 'restart')
+        ? botSettings(await readFrameworkConfig()) : null
       if (processId && action !== 'start') {
         await stopBot(processId)
         processId = null
       }
-      if (!processId && action !== 'stop') await startBot()
+      if (settings) await startBot(settings)
     } catch (error) {
       operationError = error.message
       log(operationError)
@@ -172,7 +229,9 @@ function control(action) {
 
 async function botStatus() {
   try {
-    const response = await fetch(botOrigin + '/api/status', { headers, signal: AbortSignal.timeout(800) })
+    const response = await fetch(bot.origin + '/api/status', {
+      headers: bot.headers, signal: AbortSignal.timeout(800),
+    })
     return response.ok ? await response.json() : null
   } catch {
     return null
@@ -180,9 +239,10 @@ async function botStatus() {
 }
 
 async function tail() {
+  if (!bot.logPath) return ''
   let file
   try {
-    file = await open(logPath)
+    file = await open(bot.logPath)
     const { size } = await file.stat()
     const length = Math.min(180000, size)
     const buffer = Buffer.alloc(length)
@@ -259,8 +319,8 @@ const server = createServer(async (request, response) => {
 
     url.searchParams.delete('token')
     const payload = write ? await body(request) : undefined
-    const upstream = await fetch(botOrigin + path + url.search, {
-      method: request.method, headers: { ...headers, ...(write && { 'Content-Type': 'application/json' }) },
+    const upstream = await fetch(bot.origin + path + url.search, {
+      method: request.method, headers: { ...bot.headers, ...(write && { 'Content-Type': 'application/json' }) },
       body: payload, redirect: 'manual', signal: AbortSignal.timeout(120000),
     })
     if (upstream.status >= 300 && upstream.status < 400) return json(response, 502, { error: '接口返回了重定向' })

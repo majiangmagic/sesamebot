@@ -43,20 +43,20 @@ $event = @{
     message_type = 'group'
     sub_type = 'normal'
     message_id = 9901
-    group_id = 1000000101
-    user_id = 1000000203
-    self_id = 1000000301
+    group_id = 1023401706
+    user_id = 211679827
+    self_id = 3225109853
     raw_message = '带各种段的消息'
     message = @(
-        @{ type = 'reply'; data = @{ id = '1000000401' } }
-        @{ type = 'at'; data = @{ qq = '1000000301' } }
+        @{ type = 'reply'; data = @{ id = '1598462628' } }
+        @{ type = 'at'; data = @{ qq = '3225109853' } }
         @{ type = 'text'; data = @{ text = ' 你看这个' } }
         @{ type = 'face'; data = @{ id = '178' } }
         @{ type = 'json'; data = @{ data = $card } }
         @{ type = 'image'; data = @{ summary = '[动画表情]'; file = 'x.gif' } }
     )
     time = 1700000000
-    sender = @{ user_id = 1000000203; nickname = '示例群友乙'; card = '示例群友乙' }
+    sender = @{ user_id = 211679827; nickname = 'AAA麻酱批发零售老麻'; card = '老麻' }
 } | ConvertTo-Json -Depth 12 -Compress
 
 Send-Payload -Payload $event

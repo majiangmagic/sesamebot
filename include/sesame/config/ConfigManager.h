@@ -24,6 +24,8 @@ namespace sesame
         std::string accessToken;
         // Agent 循环的最大步数
         std::size_t maxAgentSteps = 32;
+        // 并行处理入站消息的工作线程数，同一会话仍按顺序处理
+        std::size_t messageWorkerCount = 4;
         // LLM 单次请求超时秒数
         std::size_t llmTimeoutSeconds = 120;
         // 单个工具执行超时秒数
@@ -101,19 +103,19 @@ namespace sesame
         std::string webUiToken;
         // WebUI 静态文件目录
         std::string webUiDirectory = "ui";
-        // 外部 MCP 服务器列表，来自 SESAME_MCP_SERVERS 的 JSON 数组文本
+        // 外部 MCP 服务器列表，来自 framework.json 或 SESAME_MCP_SERVERS
         std::vector<McpServerConfig> mcpServers;
         std::string mcpConfigWarning;
     };
 
-    // 配置管理器，负责从环境变量与默认值构建运行时配置
+    // 配置管理器，按 JSON、环境变量、内置默认值的顺序选择每个字段
     class ConfigManager
     {
     public:
         // 构造时不读取任何外部状态
         ConfigManager() = default;
 
-        // 从环境变量覆盖默认配置并返回结果
+        // 加载当前进程的框架配置
         RuntimeConfig Load();
 
         // 读取环境变量，缺失时返回后备值

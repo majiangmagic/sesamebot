@@ -12,6 +12,7 @@
 #include <thread>
 #include <tuple>
 
+#include "sesame/config/ConfigFiles.h"
 #include "sesame/plugin/PluginAbi.h"
 
 namespace
@@ -78,28 +79,28 @@ namespace
 
     std::string RenderForMemory(const sesame::InboundEvent& event)
     {
-        const auto raw = Json::parse(event.GetRawJson(), nullptr, false);
-        const auto segments = Value(raw, "message", Json());
-        if (!segments.is_array()) return Trim(event.GetRichText());
+        const auto& segments = event.GetMessage().GetSegments();
+        if (segments.empty()) return Trim(event.GetRichText());
 
+        using sesame::SegmentKind;
         std::string text;
         for (const auto& segment : segments)
         {
-            const auto type = Text(segment, "type");
-            const auto data = Value(segment, "data", Json::object());
-            if (type == "at")
+            const auto& body = segment.GetText();
+            switch (segment.GetKind())
             {
-                const auto target = Value(data, "qq", Json());
-                const auto qq = target.is_string() ? target.get<std::string>() :
-                    target.is_number_integer() ? target.dump() : "";
-                if (!qq.empty()) text += qq == "all" ? "@全体成员" : "@(" + qq + ")";
+            case SegmentKind::Mention:
+                if (!body.empty()) text += "@(" + body + ")";
+                break;
+            case SegmentKind::MentionAll: text += "@全体成员"; break;
+            case SegmentKind::Image: text += "[图片]"; break;
+            case SegmentKind::Face: text += "[表情]"; break;
+            case SegmentKind::Record: text += "[语音]"; break;
+            case SegmentKind::Video: text += "[视频]"; break;
+            case SegmentKind::File: text += "[文件]"; break;
+            case SegmentKind::Reply: break;
+            default: text += body; break;
             }
-            else if (type == "image") text += "[图片]";
-            else if (type == "face") text += "[表情]";
-            else if (type == "record") text += "[语音]";
-            else if (type == "video") text += "[视频]";
-            else if (type == "file") text += "[文件]";
-            else if (type != "reply") text += Text(data, "text");
         }
         return Trim(text);
     }
@@ -170,9 +171,8 @@ namespace
     {
         Settings()
         {
-            auto config = ReadJson("config/memory.json");
-            if (!config.is_object())
-                config = ReadJson("config/legacy/astrbot_plugin_sesame_memory_config.json");
+            const auto config = sesame::LoadPluginConfig(
+                "memory", "astrbot_plugin_sesame_memory_config.json");
             const auto provider = Value(config, "provider", Json::object());
             const auto capture = Value(config, "capture", Json::object());
             const auto identity = Value(config, "identity", Json::object());

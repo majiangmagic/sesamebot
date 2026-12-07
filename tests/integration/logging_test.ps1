@@ -36,15 +36,15 @@ try {
     $event = @{
         post_type    = 'message'
         message_type = 'group'
-        group_id     = 1000000101
-        user_id      = 1000000201
-        self_id      = 1000000301
+        group_id     = 1023401706
+        user_id      = 2835772459
+        self_id      = 3225109853
         message_id   = 777888999
         message      = @(
-            @{ type = 'at'; data = @{ qq = '1000000301' } },
+            @{ type = 'at'; data = @{ qq = '3225109853' } },
             @{ type = 'text'; data = @{ text = ' say hi in one word' } }
         )
-        sender       = @{ user_id = 1000000201; nickname = 'tester' }
+        sender       = @{ user_id = 2835772459; nickname = 'tester' }
     } | ConvertTo-Json -Depth 6 -Compress
 
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($event)
@@ -74,7 +74,7 @@ $size = (Get-Item $logPath).Length
 
 $checks = @(
     @{ Name = 'log file written'; Pattern = 'runtime started' },
-    @{ Name = 'trace id present'; Pattern = '\[t\d+\] wake group:1000000101' },
+    @{ Name = 'trace id present'; Pattern = '\[t\d+\] wake group:1023401706' },
     @{ Name = 'agent step logged'; Pattern = 'agent' },
     @{ Name = 'store or plugin logged'; Pattern = '(plugin|store)' }
 )
