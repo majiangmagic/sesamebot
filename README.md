@@ -1,18 +1,19 @@
 # SesameBot
 
-一个用 C++17 编写的轻量 QQ 机器人上层，通过 **OneBot v11** 协议对接协议端（如 snowluma）。
+一个用 C++17 编写的 QQ 机器人框架，通过 **OneBot v11** 对接协议端（如 SnowLuma）。入站事件会转换为统一的 `InboundEvent`，再交给平台无关的消息处理流程。
 
 目标不是重写协议，而是替换掉笨重的上层框架：保留「能力以工具形式交付、判断权交给模型」的设计思想，用可维护、可测试、可插件化的实现重做运行时。
 
 ## 特性
 
-- **OneBot v11 反向 WebSocket**：自实现握手与帧编解码，无第三方网络库
+- **OneBot v11 接入**：支持服务端监听和客户端连接两种模式
+- **多会话并行**：`message_worker_count` 控制入站并行通道数（1–32，默认 4）；不同会话可并行，同一会话保持消息顺序
 - **模型工具调用循环**：模型自己决定调用哪个工具，支持多步与超时控制
 - **插件系统**：C ABI 边界，动态库加载，插件只依赖头文件
 - **唤醒策略**：@、唤醒词、回复机器人、续聊窗口，避免无谓的 token 消耗
 - **人设与会话**：角色卡目录、会话历史注入、上下文裁剪
 - **WebUI 控制台**使用 Vue 和 TypeScript，提供进程启停、实时日志、会话、插件、表情库、记忆和角色卡管理。
-- **零硬编码**：端口、模型、密钥、路径、唤醒词全部来自环境变量
+- **JSON 配置**：框架和插件参数集中在 `config/`，敏感密钥通过环境变量提供
 
 ## 已实现的插件
 
@@ -55,15 +56,15 @@ MCP 客户端按配置启动服务器子进程，经 stdio 完成 JSON-RPC 握�
   "mcp_servers": [
   {
     "name": "bili",
-    "command": "\"D:\\qbot\\mcp\\polylens-bilibili-mcp\\.venv\\Scripts\\python.exe\" -m polylens_bilibili --transport stdio",
-    "cwd": "D:\\qbot\\mcp\\polylens-bilibili-mcp",
+    "command": "\"<bilibili-mcp-directory>\\.venv\\Scripts\\python.exe\" -m polylens_bilibili --transport stdio",
+    "cwd": "<bilibili-mcp-directory>",
     "prefix": "bili_",
     "skip": ["get_version", "logout", "start_qr_login", "complete_qr_login"]
   },
   {
     "name": "ytdlp",
-    "command": "\"C:\\Program Files\\nodejs\\node.exe\" \"D:\\sesamebot\\mcp\\yt-dlp\\node_modules\\@kevinwatt\\yt-dlp-mcp\\lib\\index.mjs\"",
-    "cwd": "D:\\sesamebot\\mcp\\yt-dlp",
+    "command": "\"<node-executable>\" \"<yt-dlp-mcp-directory>\\node_modules\\@kevinwatt\\yt-dlp-mcp\\lib\\index.mjs\"",
+    "cwd": "<yt-dlp-mcp-directory>",
     "prefix": "yt_",
     "timeoutSeconds": 300,
     "hostArguments": {
@@ -90,41 +91,49 @@ MCP 客户端按配置启动服务器子进程，经 stdio 完成 JSON-RPC 握�
 ## 依赖
 
 - Windows + MSVC（VS 2022 BuildTools 即可）
-- CMake 3.20+ 与 Ninja
+- CMake 3.20+、Ninja 和 VS 2022 C++ Build Tools
 - Node.js 22.12+ 和 npm，用于编译和运行本机控制台
-- 唯一第三方库：`third_party/nlohmann/json.hpp`（单头文件）
+- `third_party/nlohmann/json.hpp` 和 SQLite amalgamation
+- CMake 配置时下载的 FAISS CPU 依赖
 - 图片处理用系统 GDI+（`gdiplus.dll`，Windows 自带，无需安装）
 - 可选：Ollama（`bge-m3`，语义检索）、`ffmpeg`、`yt-dlp`（视频抽帧）
 
-无 vcpkg，无 OpenSSL，无 Boost。
+项目不依赖 vcpkg、OpenSSL 或 Boost。
 
 ## 构建
 
-本机约定将开发版构建到 `D:\sesamebot\sesamebot\build`，运行中的发行版位于 `D:\sesamebot\sesamebot-release`。在源码目录执行以下命令。
+在源码目录运行构建脚本。输出目录是必填参数，可使用相对路径或绝对路径。
 
 ```powershell
-.\scripts\build.ps1 -BuildDirectory 'D:\sesamebot\sesamebot\build'
-.\scripts\build.ps1 -BuildDirectory 'D:\sesamebot\sesamebot\build' -Clean
+.\scripts\build.ps1 -BuildDirectory .\build
+.\scripts\build.ps1 -BuildDirectory .\build -Clean
 ```
 
-`-BuildDirectory` 是必填参数。相对路径以执行命令时的 PowerShell 工作目录为基准。`-Clean` 执行全量重建。主程序、插件和前端位于所选目录的 `bin` 子目录。发行版需要单独部署。
+相对路径以当前 PowerShell 工作目录为基准。`-Clean` 会先清理并重建 C++ 目标。主程序、插件、控制台和前端位于所选目录的 `bin` 子目录。构建不会自动覆盖独立发行目录中的配置、数据或程序。
 
 在 `config/framework.json` 中设置 `message_worker_count` 控制同时处理的入站消息数，范围为 1 到 32，默认 4。不同会话可并行处理，同一会话按收到顺序处理。
 
-以上示例生成以下产物。
+以上命令会生成以下产物。
 
 ```
-D:\sesamebot\sesamebot\build\bin\sesamebot.exe      主程序
-D:\sesamebot\sesamebot\build\bin\sesame-tests.exe   离线单元测试
-D:\sesamebot\sesamebot\build\bin\plugins\*.dll      插件
-D:\sesamebot\sesamebot\build\bin\ui                控制台静态文件
+build/bin/sesamebot.exe              机器人运行时
+build/bin/sesame-console.exe         Windows 桌面窗口
+build/bin/plugins/*.dll              插件
+build/bin/ui                         控制台静态文件
+build/bin/sesame-*-tests.exe         离线测试程序
 ```
 
 > 构建脚本会设置必要的前置条件。**不要直接用裸 cmake 命令构建**，也不要复用别人的 build 目录：MSVC 的 `/showIncludes` 输出本地化后，若依赖前缀与实际不一致，头文件依赖会丢失，导致修改头文件不重编包含它的源文件，进而出现类大小不一致的栈越界崩溃。
 
 ## 运行
 
-从项目外层双击 `start.bat` 可打开 SesameBot 控制台。控制台默认监听 `127.0.0.1:5100`，可从运行总览启动、停止和重启机器人。控制台在重启期间继续显示启动和连接进度，并从日志文件读取日志。C++ 接口端口默认为 `5098`。前端代码放在 `ui/`，可在该目录执行 `npm run dev` 预览页面。
+构建完成后，在源码目录启动控制台服务和机器人：
+
+```powershell
+node .\ui\console.mjs --start --open
+```
+
+控制台默认监听 `127.0.0.1:5100`，可在运行总览启动、停止和重启机器人。控制台默认使用当前源码目录的 `config/`，运行时和插件来自 `build/bin/`。前端代码位于 `ui/`，可在该目录执行 `npm run dev` 预览页面。
 
 Windows 版控制台使用 WebView2 打开无标题栏窗口。拖动顶部窄边可移动窗口，双击可切换最大化，从边缘可调整大小。若 WebView2 窗口无法初始化，启动器会用浏览器打开控制台。
 
@@ -143,7 +152,7 @@ Windows 版控制台使用 WebView2 打开无标题栏窗口。拖动顶部窄�
 
 常规 `build/bin/sesamebot.exe` 优先读取项目的配置。独立运行目录使用可执行文件旁的 `config/`，构建时会补齐缺失的初始 JSON。需要指定其他目录时，启动前设置 `SESAME_CONFIG_DIRECTORY`，可使用绝对路径。模型提供商配置由控制台保存，不会被构建脚本覆盖。
 
-### 对接 snowluma
+### 对接 SnowLuma
 
 在协议端的 `onebot_<uin>.json` 里增加一个 WebSocket 客户端：
 
@@ -165,8 +174,10 @@ Windows 版控制台使用 WebView2 打开无标题栏窗口。拖动顶部窄�
 ## 测试
 
 ```powershell
-# 离线单元测试：唤醒策略全部分支，不联网
+# 离线单元测试
 .\build\bin\sesame-tests.exe
+.\build\bin\sesame-history-tests.exe
+.\build\bin\sesame-mcp-tests.exe
 
 # 集成测试（模拟协议端，不需要 QQ）
 .\tests\integration\onebot_handshake_test.ps1   # 握手与事件解析
@@ -178,30 +189,24 @@ Windows 版控制台使用 WebView2 打开无标题栏窗口。拖动顶部窄�
 
 ```
 include/sesame/        对外头文件
-  api/                 领域类型与协议类型
-  contract/            接口契约（传输、模型）
-  core/                运行时、Agent、唤醒、发送
+  api/                 统一事件、领域类型与协议类型
+  contract/            消息来源、模型等接口契约
+  core/                运行时、Agent、消息处理与唤醒
   config/              配置与人设
   plugin/              插件接口与 ABI
   tools/               工具接口
 src/                   实现
+  transport/onebot/    OneBot 事件解析与动作适配
+  transport/platform/  WebSocket 和平台通用传输组件
 plugins/               内置与示例插件
 tests/                 单元测试与集成测试
 config/                人设与配置示例
 docs/                  文档
 ```
 
-## 设计约定
+## 当前边界
 
-- **完全面向对象**，业务逻辑不写成自由函数，`main` 只做装配
-- **标识符禁止以下划线开头或结尾**
-- **每个方法、每个成员变量块前必须有一行 `//` 注释**
-- 模块依赖单向：`api`/`domain`/`config`/`logging` ← `core` ← `main`
-- 平台相关代码集中在 `src/transport`（Winsock）与 `src/llm`（WinHTTP），便于后续替换
-
-## 已知限制
-
-- 唤醒策略暂未包含语义门（第二模型判定「是否在对 bot 说话」），窗口内直接唤醒
-- 会话历史仅保存在内存，重启即丢失，持久化存储尚未接入
-- 未实现人设热更新、插件热加载
-- QQ 消息存储、长期记忆、MCP 工具尚未移植
+- 入站并行按会话隔离；同一会话严格串行，最大工作线程数由 `message_worker_count` 配置。
+- 当前消息来源适配器为 OneBot v11。新增来源需要实现 `IMessageSource` 并转换成 `InboundEvent`。
+- WebSocket 接入支持 `ws://`，未实现 TLS WebSocket (`wss://`)。
+- 配置变更通常在机器人重启后生效。模型提供商设置由控制台管理，密钥保存在当前 Windows 用户保护的数据中。
