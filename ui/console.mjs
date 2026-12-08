@@ -196,6 +196,7 @@ async function startBot(settings) {
       }
       if (child !== instance) throw new Error('机器人进程已退出')
       log('机器人已运行，等待 OneBot 连接')
+      void logDelayedOneBotConnection(instance)
       return
     }
     await delay(500)
@@ -235,6 +236,18 @@ async function botStatus() {
     return response.ok ? await response.json() : null
   } catch {
     return null
+  }
+}
+
+async function logDelayedOneBotConnection(instance) {
+  while (child === instance) {
+    await delay(2000, undefined, { ref: false })
+    if (child !== instance) return
+    const status = await botStatus()
+    if (child === instance && status?.connected) {
+      log('OneBot 已连接')
+      return
+    }
   }
 }
 
