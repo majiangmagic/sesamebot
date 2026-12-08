@@ -142,6 +142,11 @@ namespace
                 return 0;
             }
             break;
+        case WM_NCPAINT:
+            // WS_THICKFRAME 保留系统缩放行为，窗口外观由客户区绘制。
+            return 0;
+        case WM_NCACTIVATE:
+            return DefWindowProcW(hwnd, message, wParam, -1);
         case WM_NCHITTEST:
             return HitTest(hwnd, lParam);
         case WM_ERASEBKGND:
