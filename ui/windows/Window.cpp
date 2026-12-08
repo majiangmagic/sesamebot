@@ -18,13 +18,76 @@ namespace
     std::wstring origin;
     int exitCode = 0;
 
-    constexpr COLORREF background = RGB(13, 18, 28);
+    // 窗口外壳（WebView 之外那一圈）的配色：跟随页面主题，避免浅色界面被深色描边
+    constexpr COLORREF lightTop = RGB(255, 255, 255);
+    constexpr COLORREF lightSide = RGB(246, 247, 250);
+    constexpr COLORREF darkTop = RGB(36, 36, 36);
+    constexpr COLORREF darkSide = RGB(26, 26, 26);
+    HBRUSH topBrush = nullptr;
+    HBRUSH sideBrush = nullptr;
+    bool darkTheme = false;
+
     constexpr int sizingWidth = 5;
     constexpr int dragHeight = 13;
 
     int Scale(HWND hwnd, int pixels)
     {
         return MulDiv(pixels, GetDpiForWindow(hwnd), 96);
+    }
+
+    // 读取系统「应用使用浅色主题」设置，作为首帧的默认值
+    bool SystemUsesDarkTheme()
+    {
+        HKEY key = nullptr;
+        bool result = false;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                          L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                          0, KEY_READ, &key) == ERROR_SUCCESS)
+        {
+            DWORD value = 1;
+            DWORD size = sizeof(value);
+            DWORD type = 0;
+            if (RegQueryValueExW(key, L"AppsUseLightTheme", nullptr, &type,
+                                 reinterpret_cast<LPBYTE>(&value), &size) == ERROR_SUCCESS &&
+                type == REG_DWORD)
+            {
+                result = (value == 0);
+            }
+            RegCloseKey(key);
+        }
+        return result;
+    }
+
+    void ApplyTheme(HWND hwnd, bool useDark)
+    {
+        darkTheme = useDark;
+        if (topBrush)
+        {
+            DeleteObject(topBrush);
+            topBrush = nullptr;
+        }
+        if (sideBrush)
+        {
+            DeleteObject(sideBrush);
+            sideBrush = nullptr;
+        }
+        topBrush = CreateSolidBrush(useDark ? darkTop : lightTop);
+        sideBrush = CreateSolidBrush(useDark ? darkSide : lightSide);
+
+        if (controller)
+        {
+            ComPtr<ICoreWebView2Controller2> appearance;
+            if (SUCCEEDED(controller.As(&appearance)))
+            {
+                const COLORREF color = useDark ? darkSide : lightSide;
+                appearance->put_DefaultBackgroundColor(
+                    {255, GetRValue(color), GetGValue(color), GetBValue(color)});
+            }
+        }
+        if (hwnd && IsWindow(hwnd))
+        {
+            InvalidateRect(hwnd, nullptr, TRUE);
+        }
     }
 
     void UpdateView(HWND hwnd)
@@ -81,6 +144,22 @@ namespace
             break;
         case WM_NCHITTEST:
             return HitTest(hwnd, lParam);
+        case WM_ERASEBKGND:
+        {
+            // 只画窗口边框这一圈：顶部拖拽条一种颜色，左右与底部一种颜色
+            HDC device = reinterpret_cast<HDC>(wParam);
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            if (topBrush && sideBrush)
+            {
+                const int top = Scale(hwnd, dragHeight);
+                RECT head{client.left, client.top, client.right, client.top + top};
+                RECT body{client.left, client.top + top, client.right, client.bottom};
+                FillRect(device, &head, topBrush);
+                FillRect(device, &body, sideBrush);
+            }
+            return 1;
+        }
         case WM_NCLBUTTONDBLCLK:
             if (wParam == HTCAPTION)
             {
@@ -114,6 +193,16 @@ namespace
             {
                 controller->Close();
                 controller.Reset();
+            }
+            if (topBrush)
+            {
+                DeleteObject(topBrush);
+                topBrush = nullptr;
+            }
+            if (sideBrush)
+            {
+                DeleteObject(sideBrush);
+                sideBrush = nullptr;
             }
             PostQuitMessage(exitCode);
             return 0;
@@ -163,9 +252,7 @@ namespace
                                     return S_OK;
                                 }
                                 controller = view;
-                                ComPtr<ICoreWebView2Controller2> appearance;
-                                if (SUCCEEDED(controller.As(&appearance)))
-                                    appearance->put_DefaultBackgroundColor({255, 13, 18, 28});
+                                ApplyTheme(hwnd, darkTheme);
                                 UpdateView(hwnd);
                                 EventRegistrationToken token{};
                                 browser->add_NavigationStarting(
@@ -182,6 +269,22 @@ namespace
                                     Callback<ICoreWebView2NewWindowRequestedEventHandler>(
                                         [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) {
                                             return args->put_Handled(TRUE);
+                                        }).Get(), &token);
+                                // 页面切换主题时同步窗口外壳颜色：{"type":"theme","dark":true}
+                                browser->add_WebMessageReceived(
+                                    Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+                                        [hwnd](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) {
+                                            PWSTR message = nullptr;
+                                            if (FAILED(args->get_WebMessageAsJson(&message)) || !message)
+                                                return S_OK;
+                                            const std::wstring json(message);
+                                            CoTaskMemFree(message);
+                                            if (json.find(L"\"theme\"") != std::wstring::npos)
+                                            {
+                                                ApplyTheme(hwnd, json.find(L"\"dark\":true") !=
+                                                                     std::wstring::npos);
+                                            }
+                                            return S_OK;
                                         }).Get(), &token);
                                 if (FAILED(browser->Navigate((origin + L"/").c_str()))) Fail(hwnd);
                                 return S_OK;
@@ -214,6 +317,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     }
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
 
+    // 先用系统主题初始化外壳配色，页面加载后由前端再校准
+    ApplyTheme(nullptr, SystemUsesDarkTheme());
+
     WNDCLASSEXW windowClass{};
     windowClass.cbSize = sizeof(windowClass);
     windowClass.style = CS_DBLCLKS;
@@ -221,7 +327,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     windowClass.hInstance = instance;
     windowClass.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     windowClass.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-    windowClass.hbrBackground = CreateSolidBrush(background);
+    windowClass.hbrBackground = CreateSolidBrush(darkTheme ? darkSide : lightSide);
     windowClass.lpszClassName = className.c_str();
     RegisterClassExW(&windowClass);
     const int dpi = GetDpiForSystem();

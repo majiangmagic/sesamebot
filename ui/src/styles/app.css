@@ -254,6 +254,9 @@ code, pre, .mono { font-family: var(--mono); }
   transition: margin-left .18s var(--ease);
 }
 
+/* 应用外壳不做文本选择，避免拖动侧栏/标题时选中文字 */
+.sidebar, .topbar, .page-head { user-select: none; }
+
 .topbar {
   position: sticky;
   top: 0;

@@ -15,9 +15,22 @@ function stored(): ThemeMode {
 export const themeMode = ref<ThemeMode>(stored())
 export const isDark = computed(() => themeMode.value === 'system' ? systemDark.value : themeMode.value === 'dark')
 
+type WebViewHost = { postMessage: (message: unknown) => void }
+const host = (window as unknown as { chrome?: { webview?: WebViewHost } }).chrome?.webview
+
+/** 原生控制台窗口用 WebView2 承载页面，外壳边框颜色要跟着主题一起换。 */
+function syncWindowChrome(dark: boolean) {
+  try {
+    host?.postMessage({ type: 'theme', dark })
+  } catch {
+    // 普通浏览器里没有 chrome.webview，忽略
+  }
+}
+
 watchEffect(() => {
   document.documentElement.dataset.theme = isDark.value ? 'dark' : 'light'
   localStorage.setItem(KEY, themeMode.value)
+  syncWindowChrome(isDark.value)
 })
 
 export const themeOptions: { value: ThemeMode; label: string }[] = [
