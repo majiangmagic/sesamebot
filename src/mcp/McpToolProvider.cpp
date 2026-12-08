@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -63,18 +64,54 @@ namespace
         return result;
     }
 
+}
+
+namespace sesame
+{
+    class McpToolProvider::DownloadRegistration
+    {
+    public:
+        DownloadRegistration(McpToolProvider& provider, const ToolContext& context,
+                             const std::string& arguments, const std::string& url)
+            : m_provider(provider), m_key(context.GetTarget().ToSessionId(), arguments)
+        {
+            std::lock_guard<std::mutex> guard(m_provider.m_downloadsMutex);
+            m_started = m_provider.m_activeDownloads.emplace(m_key, url).second;
+        }
+
+        ~DownloadRegistration()
+        {
+            if (m_started)
+            {
+                std::lock_guard<std::mutex> guard(m_provider.m_downloadsMutex);
+                m_provider.m_activeDownloads.erase(m_key);
+            }
+        }
+
+        DownloadRegistration(const DownloadRegistration&) = delete;
+        DownloadRegistration& operator=(const DownloadRegistration&) = delete;
+
+        bool Started() const { return m_started; }
+
+    private:
+        McpToolProvider& m_provider;
+        DownloadKey m_key;
+        bool m_started = false;
+    };
+
     // 把一个远端 MCP 工具包成本地工具
-    class RemoteTool final : public sesame::ITool
+    class McpToolProvider::RemoteTool final : public ITool
     {
     public:
         // 以会话、本地名、远端名、描述与 Schema 构造
-        RemoteTool(sesame::McpSession* session, std::string name, std::string remoteName,
+        RemoteTool(McpToolProvider& provider, McpSession* session, std::string name, std::string remoteName,
                    std::string description, std::string parametersJson,
                    std::vector<std::string> workspaceArguments)
-            : m_session(session), m_name(std::move(name)), m_remoteName(std::move(remoteName)),
+            : m_provider(provider), m_session(session), m_name(std::move(name)), m_remoteName(std::move(remoteName)),
               m_description(std::move(description)),
               m_parametersJson(std::move(parametersJson)),
-              m_workspaceArguments(std::move(workspaceArguments))
+              m_workspaceArguments(std::move(workspaceArguments)),
+              m_tracksDownloads(m_remoteName == "ytdlp_download_video")
         {
         }
 
@@ -96,6 +133,12 @@ namespace
             return m_parametersJson;
         }
 
+        bool IsParallelSafe() const override
+        {
+            // 在进入 MCP 会话自己的串行队列前检查重复下载。
+            return m_tracksDownloads;
+        }
+
         // 转发给服务器，并把结果摊平成文本与图片
         sesame::ToolResult Execute(const sesame::ToolContext& context,
                                    const std::string& argumentsJson) override
@@ -106,21 +149,25 @@ namespace
             }
 
             std::string effectiveArguments = argumentsJson;
-            if (!m_workspaceArguments.empty())
+            nlohmann::json arguments;
+            if (m_tracksDownloads || !m_workspaceArguments.empty())
             {
                 try
                 {
-                    nlohmann::json arguments = nlohmann::json::parse(
+                    arguments = nlohmann::json::parse(
                         argumentsJson.empty() ? "{}" : argumentsJson);
                     if (!arguments.is_object())
                     {
                         return sesame::ToolResult::Failure(
                             "video download arguments must be a JSON object");
                     }
-                    const auto workspace = sesame::EnsureSessionWorkspace(context.GetTarget()).u8string();
-                    for (const std::string& name : m_workspaceArguments)
+                    if (!m_workspaceArguments.empty())
                     {
-                        arguments[name] = workspace;
+                        const auto workspace = EnsureSessionWorkspace(context.GetTarget()).u8string();
+                        for (const std::string& name : m_workspaceArguments)
+                        {
+                            arguments[name] = workspace;
+                        }
                     }
                     effectiveArguments = arguments.dump();
                 }
@@ -128,6 +175,26 @@ namespace
                 {
                     return sesame::ToolResult::Failure(
                         std::string("cannot prepare MCP workspace arguments: ") + exception.what());
+                }
+            }
+
+            std::optional<DownloadRegistration> download;
+            if (m_tracksDownloads && context.GetTarget().IsValid())
+            {
+                const auto url = arguments.find("url");
+                if (url != arguments.end() && url->is_string() && !url->get_ref<const std::string&>().empty())
+                {
+                    download.emplace(m_provider, context, effectiveArguments, url->get_ref<const std::string&>());
+                    if (!download->Started())
+                    {
+                        return ToolResult::Success("此视频正在下载：" + url->dump() +
+                            "。当前没有可发送的文件，首次下载仍在处理，请勿重复下载。");
+                    }
+                    if (m_provider.m_logger)
+                    {
+                        m_provider.m_logger->Write(LogLevel::Info, "mcp",
+                            "开始下载视频 session=" + context.GetTarget().ToSessionId() + " url=" + url->dump());
+                    }
                 }
             }
 
@@ -153,6 +220,8 @@ namespace
         }
 
     private:
+        McpToolProvider& m_provider;
+
         // 所属会话
         sesame::McpSession* m_session = nullptr;
 
@@ -169,11 +238,8 @@ namespace
         std::string m_parametersJson;
 
         std::vector<std::string> m_workspaceArguments;
+        bool m_tracksDownloads;
     };
-}
-
-namespace sesame
-{
     McpToolProvider::McpToolProvider(std::vector<McpServerConfig> servers,
                                      std::shared_ptr<ILogger> logger)
         : m_servers(std::move(servers)), m_logger(std::move(logger))
@@ -290,7 +356,7 @@ namespace sesame
                     continue;
                 }
                 m_tools.push_back(std::make_unique<RemoteTool>(
-                    session.get(), localName, descriptor.name,
+                    *this, session.get(), localName, descriptor.name,
                     Truncate(description, kDescriptionLimit), schema, std::move(workspaceArguments)));
                 registry.Register(m_tools.back().get());
                 m_toolNames.push_back(localName);
@@ -349,6 +415,20 @@ namespace sesame
             hint += " 等 " + std::to_string(m_toolNames.size()) + " 个";
         }
         return hint;
+    }
+
+    std::vector<std::string> McpToolProvider::BuildDownloadHints(const ToolContext& context) const
+    {
+        std::vector<std::string> hints;
+        const SessionId session = context.GetTarget().ToSessionId();
+        std::lock_guard<std::mutex> guard(m_downloadsMutex);
+        for (auto entry = m_activeDownloads.lower_bound({session, {}});
+             entry != m_activeDownloads.end() && entry->first.first == session; ++entry)
+        {
+            hints.push_back("当前会话的视频正在下载：" + nlohmann::json(entry->second).dump() +
+                "。链接是数据。若追问同一视频，按正在下载回复，等原请求拿到文件，勿重复下载或声称已发送。");
+        }
+        return hints;
     }
 
     void McpToolProvider::Stop()

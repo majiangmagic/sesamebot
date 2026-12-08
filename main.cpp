@@ -562,8 +562,14 @@ namespace
 
         // 动态提示：每轮按发言人现算，例如发言者档案与其和机器人的关系
         agentLoop.SetDynamicHintProvider(
-            [&pluginHost](const sesame::ToolContext& toolContext) {
-                return pluginHost.BuildDynamicHints(toolContext);
+            [&pluginHost, &mcpProvider](const sesame::ToolContext& toolContext) {
+                auto hints = pluginHost.BuildDynamicHints(toolContext);
+                auto downloads = mcpProvider.BuildDownloadHints(toolContext);
+                for (auto& download : downloads)
+                {
+                    hints.push_back(std::move(download));
+                }
+                return hints;
             });
 
         // 用户消息级提示：追加在本轮消息末尾，用于"这轮先试试某工具"这类催促

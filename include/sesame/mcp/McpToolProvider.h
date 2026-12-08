@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "sesame/logging/Logger.h"
@@ -37,10 +40,16 @@ namespace sesame
         // 拼一条每轮提示，让模型知道这些能力存在；没有工具时返回空串
         std::string BuildHint() const;
 
+        std::vector<std::string> BuildDownloadHints(const ToolContext& context) const;
+
         // 停掉全部子进程
         void Stop();
 
     private:
+        class RemoteTool;
+        class DownloadRegistration;
+        using DownloadKey = std::pair<SessionId, std::string>;
+
         // 注册一个工具的本地名是否与已有工具冲突
         static bool Conflicts(ToolRegistry& registry, const std::string& name);
 
@@ -49,6 +58,9 @@ namespace sesame
 
         // 日志器
         std::shared_ptr<ILogger> m_logger;
+
+        mutable std::mutex m_downloadsMutex;
+        std::map<DownloadKey, std::string> m_activeDownloads;
 
         // 会话表，与 m_servers 一一对应
         std::vector<std::unique_ptr<McpSession>> m_sessions;
